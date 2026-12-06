@@ -38,15 +38,55 @@ jobs:
           mkdir -p /tmp/cad_deps && cd /tmp/cad_deps
           npm init -y
           npm install --no-save @mlightcad/libredwg-web@0.9.4 occt-import-js@0.0.22 three@0.147.0
-          ASSETS_LIBS="${{ env.PROJ_DIR }}/app/src/main/assets/libs"
-          mkdir -p "$ASSETS_LIBS/libredwg/dist" "$ASSETS_LIBS/libredwg/wasm" "$ASSETS_LIBS/occt" "$ASSETS_LIBS/three/build" "$ASSETS_LIBS/three/examples/js/controls" "$ASSETS_LIBS/three/examples/js/loaders"
+          ASSETS_DIR="${{ env.PROJ_DIR }}/app/src/main/assets"
+          ASSETS_LIBS="$ASSETS_DIR/libs"
+          mkdir -p "$ASSETS_DIR/wasm" "$ASSETS_LIBS/libredwg/dist" "$ASSETS_LIBS/libredwg/wasm" "$ASSETS_LIBS/occt" "$ASSETS_LIBS/three/build" "$ASSETS_LIBS/three/examples/js/controls" "$ASSETS_LIBS/three/examples/js/loaders"
           cp -r node_modules/@mlightcad/libredwg-web/dist/* "$ASSETS_LIBS/libredwg/dist/"
-          cp -r node_modules/@mlightcad/libredwg-web/wasm/* "$ASSETS_LIBS/libredwg/wasm/"
-          cp node_modules/@mlightcad/libredwg-web/wasm/*.wasm "$ASSETS_LIBS/libredwg/dist/" 2>/dev/null || true
+          cp -r node_modules/@mlightcad/libredwg-web/wasm/* "$ASSETS_LIBS/libredwg/wasm/" 2>/dev/null || true
+          find node_modules/@mlightcad/libredwg-web -name "*.wasm" -exec cp {} "$ASSETS_DIR/" \;
+          find node_modules/@mlightcad/libredwg-web -name "*.wasm" -exec cp {} "$ASSETS_DIR/wasm/" \;
+          find node_modules/@mlightcad/libredwg-web -name "*.wasm" -exec cp {} "$ASSETS_LIBS/libredwg/dist/" \;
           cp node_modules/occt-import-js/dist/occt-import-js.js node_modules/occt-import-js/dist/occt-import-js.wasm "$ASSETS_LIBS/occt/"
+          cp node_modules/occt-import-js/dist/occt-import-js.wasm "$ASSETS_DIR/"
           cp node_modules/three/build/three.min.js "$ASSETS_LIBS/three/build/"
           cp node_modules/three/examples/js/controls/OrbitControls.js "$ASSETS_LIBS/three/examples/js/controls/"
           cp node_modules/three/examples/js/loaders/STLLoader.js node_modules/three/examples/js/loaders/OBJLoader.js node_modules/three/examples/js/loaders/PLYLoader.js node_modules/three/examples/js/loaders/GLTFLoader.js "$ASSETS_LIBS/three/examples/js/loaders/"
+          python3 -c 'import glob, os
+          shim = """<script>
+          (function() {
+            var origFetch = window.fetch;
+            window.fetch = function(input, init) {
+              try {
+                var url = typeof input === "string" ? input : (input && input.url ? input.url : String(input));
+                if (url && url.indexOf(".wasm") !== -1) {
+                  var name = url.split("?")[0].split("#")[0].split("/").pop();
+                  return origFetch.call(this, "https://appassets.androidplatform.net/assets/" + name, init);
+                }
+              } catch (e) {}
+              return origFetch.apply(this, arguments);
+            };
+            var origOpen = XMLHttpRequest.prototype.open;
+            XMLHttpRequest.prototype.open = function(method, url) {
+              try {
+                if (typeof url === "string" && url.indexOf(".wasm") !== -1) {
+                  var name = url.split("?")[0].split("#")[0].split("/").pop();
+                  url = "https://appassets.androidplatform.net/assets/" + name;
+                }
+              } catch (e) {}
+              var args = Array.prototype.slice.call(arguments);
+              args[1] = url;
+              return origOpen.apply(this, args);
+            };
+          })();
+          </script>"""
+          for html in glob.glob(os.path.join(os.environ["PROJ_DIR"], "app/src/main/assets/**/*.html"), recursive=True):
+              txt = open(html, encoding="utf-8").read()
+              if "appassets.androidplatform.net/assets/" not in txt:
+                  if "<head>" in txt:
+                      txt = txt.replace("<head>", "<head>\n" + shim, 1)
+                  else:
+                      txt = shim + "\n" + txt
+                  open(html, "w", encoding="utf-8").write(txt)'
 
       - uses: actions/setup-java@v4
         with:
