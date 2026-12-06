@@ -10,7 +10,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: Locate Project Root and Patch Safe Area
+      - name: Locate Project Root and Patch Native Activity
         run: |
           if [ -f "app/build.gradle.kts" ]; then
             PROJ_DIR="$GITHUB_WORKSPACE"
@@ -54,9 +54,139 @@ jobs:
                   }
           """
 
+          bridge_class = r"""
+
+          class CadNativeBridge(private val activity: android.app.Activity) {
+              private val chunks = StringBuilder()
+
+              @android.webkit.JavascriptInterface
+              fun beginPngSave() {
+                  synchronized(chunks) {
+                      chunks.setLength(0)
+                  }
+              }
+
+              @android.webkit.JavascriptInterface
+              fun appendPngChunk(chunk: String) {
+                  synchronized(chunks) {
+                      chunks.append(chunk)
+                  }
+              }
+
+              @android.webkit.JavascriptInterface
+              fun finishPngSave(fileName: String): String {
+                  val b64 = synchronized(chunks) {
+                      val data = chunks.toString()
+                      chunks.setLength(0)
+                      data
+                  }
+                  return savePngBytes(fileName, b64)
+              }
+
+              private fun savePngBytes(rawName: String, base64Data: String): String {
+                  return try {
+                      val cleanB64 = if (base64Data.contains(",")) base64Data.substringAfter(",") else base64Data
+                      val bytes = android.util.Base64.decode(cleanB64, android.util.Base64.DEFAULT)
+                      val safeName = rawName.replace(Regex("[^a-zA-Z0-9._가-힣-]"), "_").let {
+                          if (it.endsWith(".png", ignoreCase = true)) it else "$it.png"
+                      }
+                      val savedPath: String
+                      if (android.os.Build.VERSION.SDK_INT >= 29) {
+                          val values = android.content.ContentValues().apply {
+                              put(android.provider.MediaStore.Images.Media.DISPLAY_NAME, safeName)
+                              put(android.provider.MediaStore.Images.Media.MIME_TYPE, "image/png")
+                              put(
+                                  android.provider.MediaStore.Images.Media.RELATIVE_PATH,
+                                  android.os.Environment.DIRECTORY_PICTURES + "/CADViewer"
+                              )
+                              put(android.provider.MediaStore.Images.Media.IS_PENDING, 1)
+                          }
+                          val resolver = activity.contentResolver
+                          val uri = resolver.insert(
+                              android.provider.MediaStore.Images.Media.EXTERNAL_CONTENT_URI,
+                              values
+                          ) ?: throw RuntimeException("MediaStore insert failed")
+                          resolver.openOutputStream(uri)?.use { out ->
+                              out.write(bytes)
+                              out.flush()
+                          } ?: throw RuntimeException("OutputStream open failed")
+                          values.clear()
+                          values.put(android.provider.MediaStore.Images.Media.IS_PENDING, 0)
+                          resolver.update(uri, values, null, null)
+                          savedPath = "Pictures/CADViewer/$safeName"
+                      } else {
+                          val dir = java.io.File(
+                              activity.getExternalFilesDir(android.os.Environment.DIRECTORY_PICTURES),
+                              "CADViewer"
+                          )
+                          if (!dir.exists()) dir.mkdirs()
+                          val outFile = java.io.File(dir, safeName)
+                          java.io.FileOutputStream(outFile).use { out ->
+                              out.write(bytes)
+                              out.flush()
+                          }
+                          android.media.MediaScannerConnection.scanFile(
+                              activity,
+                              arrayOf(outFile.absolutePath),
+                              arrayOf("image/png"),
+                              null
+                          )
+                          savedPath = outFile.absolutePath
+                      }
+                      activity.runOnUiThread {
+                          android.widget.Toast.makeText(
+                              activity,
+                              "고화질 PNG 갤러리 저장 완료: $safeName",
+                              android.widget.Toast.LENGTH_LONG
+                          ).show()
+                      }
+                      "OK:$savedPath"
+                  } catch (e: Exception) {
+                      e.printStackTrace()
+                      activity.runOnUiThread {
+                          android.widget.Toast.makeText(
+                              activity,
+                              "PNG 저장 실패: ${e.message}",
+                              android.widget.Toast.LENGTH_LONG
+                          ).show()
+                      }
+                      "ERR:${e.message}"
+                  }
+              }
+          }
+          """
+
+          def attach_bridge_to_loadurl(src, cls_name):
+              out_lines = []
+              for line in src.splitlines():
+                  stripped = line.lstrip()
+                  if (
+                      "CadNativeBridge" in line
+                      or stripped.startswith("//")
+                      or stripped.startswith("*")
+                      or "loadUrl(" not in line
+                  ):
+                      out_lines.append(line)
+                      continue
+                  m = re.search(r'(?<!["\'])\b([A-Za-z0-9_]+(?:\??\.[A-Za-z0-9_]+)*)(\??\.)loadUrl\(', line)
+                  if m:
+                      recv = m.group(1)
+                      op = m.group(2)
+                      rep = f'{recv}{op}apply {{ addJavascriptInterface(CadNativeBridge(this@{cls_name}), "CadNativeBridge") }}{op}loadUrl('
+                      line = line[:m.start()] + rep + line[m.end():]
+                  else:
+                      m2 = re.search(r'(?<![.\w"\'])loadUrl\(', line)
+                      if m2:
+                          rep = f'apply {{ addJavascriptInterface(CadNativeBridge(this@{cls_name}), "CadNativeBridge") }}.loadUrl('
+                          line = line[:m2.start()] + rep + line[m2.end():]
+                  out_lines.append(line)
+              return "\n".join(out_lines) + "\n"
+
           for p in glob.glob(os.path.join(proj_dir, "app/src/main/java/**/MainActivity.kt"), recursive=True):
               s = open(p, encoding="utf-8").read()
               s = s.replace("CAD 파일만 열 수 있습니다.\n(2D:", "CAD 파일만 열 수 있습니다.\\n(2D:")
+              cls_m = re.search(r'\bclass\s+(\w+)', s)
+              cls_name = cls_m.group(1) if cls_m else "MainActivity"
               if "setOnApplyWindowInsetsListener" not in s:
                   m = re.search(r"^[ \t]*setContentView\([^\n]*\)[ \t]*$", s, re.MULTILINE)
                   if m:
@@ -65,6 +195,9 @@ jobs:
                       m2 = re.search(r"^[ \t]*super\.onCreate\([^\n]*\)[ \t]*$", s, re.MULTILINE)
                       if m2:
                           s = s[:m2.end()] + "\n" + inset_code + s[m2.end():]
+              s = attach_bridge_to_loadurl(s, cls_name)
+              if "class CadNativeBridge" not in s:
+                  s = s.rstrip() + "\n" + bridge_class.strip() + "\n"
               open(p, "w", encoding="utf-8").write(s)
           PYEOF
 
@@ -72,7 +205,7 @@ jobs:
         with:
           node-version: "20"
 
-      - name: Bundle Offline WASM and 3D Engines
+      - name: Bundle Offline WASM, Font Controls, and 4K PNG Export
         run: |
           mkdir -p /tmp/cad_deps && cd /tmp/cad_deps
           npm init -y
@@ -92,10 +225,17 @@ jobs:
           cp node_modules/three/examples/js/loaders/STLLoader.js node_modules/three/examples/js/loaders/OBJLoader.js node_modules/three/examples/js/loaders/PLYLoader.js node_modules/three/examples/js/loaders/GLTFLoader.js "$ASSETS_LIBS/three/examples/js/loaders/"
 
           python3 << 'PYEOF'
-          import glob, os
+          import glob, os, re
 
-          shim = """<script>
+          wasm_shim = r"""<script id="cad-wasm-shim">
           (function() {
+            var origGetContext = HTMLCanvasElement.prototype.getContext;
+            HTMLCanvasElement.prototype.getContext = function(type, attrs) {
+              if (type === 'webgl' || type === 'webgl2' || type === 'experimental-webgl') {
+                attrs = Object.assign({}, attrs || {}, { preserveDrawingBuffer: true });
+              }
+              return origGetContext.call(this, type, attrs);
+            };
             var origFetch = window.fetch;
             window.fetch = function(input, init) {
               try {
@@ -122,13 +262,380 @@ jobs:
           })();
           </script>"""
 
+          enhance_shim = r"""<script id="cad-enhance-script">
+          (function() {
+            var dimScale = parseFloat(localStorage.getItem('cad_dim_scale') || '1');
+            var noteScale = parseFloat(localStorage.getItem('cad_note_scale') || '1');
+            var uiScale = parseFloat(localStorage.getItem('cad_ui_scale') || '1');
+            if (isNaN(dimScale) || dimScale < 0.5 || dimScale > 4.0) dimScale = 1;
+            if (isNaN(noteScale) || noteScale < 0.5 || noteScale > 3.0) noteScale = 1;
+            if (isNaN(uiScale) || uiScale < 0.7 || uiScale > 1.6) uiScale = 1;
+            window.__cadDimScale = dimScale;
+            window.__cadNoteScale = noteScale;
+
+            function isDimensionText(raw) {
+              var s = String(raw == null ? '' : raw).trim();
+              if (!s || s.length > 26) return false;
+              if (/\b\d{4}[-./]\d{1,2}[-./]\d{1,2}\b/.test(s)) return false;
+              if (/^\d+\.\s/.test(s)) return false;
+              if (/(재질|품명|도번|도면|축척|일자|작성|검토|승인|비고|주석|일반공차|열처리|표면처리|단위|지시|모서리|NOTE|TITLE|SCALE|DATE|MATERIAL|DWG|REV|SHEET|CHECK|APPROV|DRAWN|UNIT)/i.test(s)) {
+                return false;
+              }
+              if (/[가-힣]{3,}/.test(s) && !/(관통|깊이|등분)/.test(s)) return false;
+              if (/^[+-]?\d+(?:\.\d+)?(?:\s*(?:°|%|mm|±\s*\d+(?:\.\d+)?|\+\d+(?:\.\d+)?\s*\/\s*-\d+(?:\.\d+)?))?$/i.test(s)) return true;
+              if (/[ØΦøφ±°□∠]/.test(s) && /\d/.test(s)) return true;
+              if (/^(?:\d+\s*[-xX×]\s*)?(?:Ø|Φ|ø|φ|R|C|M|SR|SØ|PCD|BCD)\s*\d/i.test(s)) return true;
+              if (/^\d+(?:\.\d+)?\s*(?:H\d|h\d|g\d|f\d|k\d|m\d|p\d|js\d|JS\d|THRU|DP|DEEP|EQS|TYP|MIN|MAX|REF|관통|깊이)/i.test(s)) return true;
+              if (/\d/.test(s) && s.replace(/\s+/g, '').length <= 12 && !/[가-힣:=]/.test(s)) return true;
+              return false;
+            }
+
+            function scaleFontStr(val, s) {
+              if (!val || s === 1) return val;
+              return String(val).replace(/(\d+(?:\.\d+)?)(px|pt|em|rem)/gi, function(_, n, u) {
+                return Math.max(0.1, parseFloat(n) * s).toFixed(3) + u;
+              });
+            }
+
+            try {
+              var fontDesc = Object.getOwnPropertyDescriptor(CanvasRenderingContext2D.prototype, 'font');
+              var origFillText = CanvasRenderingContext2D.prototype.fillText;
+              var origStrokeText = CanvasRenderingContext2D.prototype.strokeText;
+              var origMeasureText = CanvasRenderingContext2D.prototype.measureText;
+
+              function wrapTextMethod(origFn) {
+                return function(text) {
+                  var s = isDimensionText(text) ? (window.__cadDimScale || 1) : (window.__cadNoteScale || 1);
+                  if (s === 1 || !fontDesc || !fontDesc.get || !fontDesc.set) {
+                    return origFn.apply(this, arguments);
+                  }
+                  var rawFont = fontDesc.get.call(this);
+                  try {
+                    fontDesc.set.call(this, scaleFontStr(rawFont, s));
+                    return origFn.apply(this, arguments);
+                  } finally {
+                    fontDesc.set.call(this, rawFont);
+                  }
+                };
+              }
+
+              if (origFillText) CanvasRenderingContext2D.prototype.fillText = wrapTextMethod(origFillText);
+              if (origStrokeText) CanvasRenderingContext2D.prototype.strokeText = wrapTextMethod(origStrokeText);
+              if (origMeasureText) CanvasRenderingContext2D.prototype.measureText = wrapTextMethod(origMeasureText);
+            } catch (e) {}
+
+            function redrawCanvas() {
+              try { window.dispatchEvent(new Event('resize')); } catch (e) {}
+              ['render', 'draw', 'redraw', 'drawScene', 'renderAll', 'render2D', 'animate'].forEach(function(fn) {
+                try { if (typeof window[fn] === 'function') window[fn](); } catch (e) {}
+              });
+            }
+
+            function applyUiScale() {
+              var els = document.querySelectorAll('button, a, label, span, p, div, li, td, th, h1, h2, h3, input, select');
+              for (var i = 0; i < els.length; i++) {
+                var el = els[i];
+                if ((el.closest && el.closest('#cad-tools-ctrl')) || el.tagName === 'CANVAS') continue;
+                var hasText = false;
+                for (var c = 0; c < el.childNodes.length; c++) {
+                  if (el.childNodes[c].nodeType === 3 && el.childNodes[c].nodeValue.trim().length > 0) {
+                    hasText = true;
+                    break;
+                  }
+                }
+                if (!hasText && el.tagName !== 'INPUT' && el.tagName !== 'SELECT') continue;
+                if (!el.dataset.cadOrigFs) {
+                  var cs = parseFloat(window.getComputedStyle(el).fontSize);
+                  if (!isNaN(cs) && cs > 0) el.dataset.cadOrigFs = String(cs);
+                }
+                if (el.dataset.cadOrigFs) {
+                  el.style.fontSize = (parseFloat(el.dataset.cadOrigFs) * uiScale).toFixed(1) + 'px';
+                }
+              }
+            }
+
+            function findMainCanvas() {
+              var list = document.querySelectorAll('canvas');
+              var best = null;
+              var bestArea = 0;
+              for (var i = 0; i < list.length; i++) {
+                var c = list[i];
+                var st = window.getComputedStyle(c);
+                if (st.display === 'none' || st.visibility === 'hidden' || parseFloat(st.opacity) === 0) continue;
+                var r = c.getBoundingClientRect();
+                var area = r.width * r.height;
+                if (area > bestArea && r.width > 40 && r.height > 40) {
+                  bestArea = area;
+                  best = c;
+                }
+              }
+              return best;
+            }
+
+            function getSolidBgColor(el) {
+              var cur = el;
+              while (cur && cur !== document.documentElement) {
+                var bg = window.getComputedStyle(cur).backgroundColor;
+                if (bg && bg !== 'transparent' && bg !== 'rgba(0, 0, 0, 0)') return bg;
+                cur = cur.parentElement;
+              }
+              return '#0f172a';
+            }
+
+            function showMiniToast(msg) {
+              var old = document.getElementById('cad-mini-toast');
+              if (old) old.remove();
+              var t = document.createElement('div');
+              t.id = 'cad-mini-toast';
+              t.textContent = msg;
+              t.style.cssText = 'position:fixed;left:50%;bottom:80px;transform:translateX(-50%);z-index:100000;background:rgba(15,23,42,0.92);color:#fff;padding:8px 14px;border-radius:18px;font-size:13px;font-family:sans-serif;border:1px solid rgba(255,255,255,0.22);box-shadow:0 4px 16px rgba(0,0,0,0.45);white-space:nowrap;';
+              document.body.appendChild(t);
+              setTimeout(function() { if (t.parentNode) t.remove(); }, 2600);
+            }
+
+            function makeTimestampName() {
+              var d = new Date();
+              function p2(n) { return (n < 10 ? '0' : '') + n; }
+              return 'CAD_' + d.getFullYear() + p2(d.getMonth() + 1) + p2(d.getDate()) + '_' + p2(d.getHours()) + p2(d.getMinutes()) + p2(d.getSeconds()) + '.png';
+            }
+
+            var isExporting = false;
+            function exportHighResPng(btn) {
+              if (isExporting) return;
+              var canvas = findMainCanvas();
+              if (!canvas) {
+                showMiniToast('저장할 도면 화면이 없습니다.');
+                return;
+              }
+              isExporting = true;
+              var origLabel = btn.textContent;
+              btn.textContent = '…';
+              btn.disabled = true;
+
+              var rect = canvas.getBoundingClientRect();
+              var cssW = Math.max(1, Math.round(rect.width));
+              var cssH = Math.max(1, Math.round(rect.height));
+              var targetLong = 3840;
+              var origDpr = window.devicePixelRatio || 1;
+              var targetDpr = Math.min(8, Math.max(origDpr, targetLong / Math.max(cssW, cssH)));
+              var dprDesc = Object.getOwnPropertyDescriptor(window, 'devicePixelRatio');
+
+              function restoreDpr() {
+                try { delete window.__cadExportDpr; } catch (e) { window.__cadExportDpr = undefined; }
+                try {
+                  if (dprDesc) {
+                    Object.defineProperty(window, 'devicePixelRatio', dprDesc);
+                  } else {
+                    Object.defineProperty(window, 'devicePixelRatio', { configurable: true, get: function() { return origDpr; } });
+                  }
+                } catch (e) {}
+                redrawCanvas();
+              }
+
+              try {
+                window.__cadExportDpr = targetDpr;
+                Object.defineProperty(window, 'devicePixelRatio', {
+                  configurable: true,
+                  get: function() { return targetDpr; }
+                });
+                redrawCanvas();
+              } catch (e) {}
+
+              requestAnimationFrame(function() {
+                requestAnimationFrame(function() {
+                  try {
+                    var out = document.createElement('canvas');
+                    out.width = canvas.width;
+                    out.height = canvas.height;
+                    var octx = out.getContext('2d');
+                    octx.fillStyle = getSolidBgColor(canvas);
+                    octx.fillRect(0, 0, out.width, out.height);
+                    octx.drawImage(canvas, 0, 0, out.width, out.height);
+                    var dataUrl = out.toDataURL('image/png');
+                    var fname = makeTimestampName();
+                    var b64 = dataUrl.indexOf(',') !== -1 ? dataUrl.split(',')[1] : dataUrl;
+
+                    restoreDpr();
+
+                    if (window.CadNativeBridge && typeof window.CadNativeBridge.beginPngSave === 'function') {
+                      window.CadNativeBridge.beginPngSave();
+                      var step = 262144;
+                      for (var pos = 0; pos < b64.length; pos += step) {
+                        window.CadNativeBridge.appendPngChunk(b64.slice(pos, pos + step));
+                      }
+                      var res = window.CadNativeBridge.finishPngSave(fname);
+                      if (String(res).indexOf('OK:') === 0) {
+                        showMiniToast('저장 완료 (' + out.width + '×' + out.height + ')');
+                      } else {
+                        showMiniToast('저장 실패: ' + res);
+                      }
+                    } else {
+                      var a = document.createElement('a');
+                      a.href = dataUrl;
+                      a.download = fname;
+                      document.body.appendChild(a);
+                      a.click();
+                      a.remove();
+                      showMiniToast('PNG 다운로드 (' + out.width + '×' + out.height + ')');
+                    }
+                  } catch (err) {
+                    restoreDpr();
+                    showMiniToast('이미지 저장 오류: ' + (err && err.message ? err.message : err));
+                  } finally {
+                    btn.textContent = origLabel;
+                    btn.disabled = false;
+                    isExporting = false;
+                  }
+                });
+              });
+            }
+
+            function mountControl() {
+              if (document.getElementById('cad-tools-ctrl')) return;
+              var wrap = document.createElement('div');
+              wrap.id = 'cad-tools-ctrl';
+              wrap.style.cssText = 'position:fixed;right:10px;top:50%;transform:translateY(-50%);z-index:99999;display:flex;flex-direction:column;align-items:flex-end;gap:8px;font-family:sans-serif;user-select:none;';
+
+              var btnCss = 'width:42px;height:42px;border-radius:21px;border:1px solid rgba(255,255,255,0.34);background:rgba(20,24,33,0.86);color:#fff;font-size:15px;font-weight:700;box-shadow:0 3px 10px rgba(0,0,0,0.42);cursor:pointer;display:flex;align-items:center;justify-content:center;padding:0;';
+
+              var toggle = document.createElement('button');
+              toggle.type = 'button';
+              toggle.textContent = '가';
+              toggle.style.cssText = btnCss;
+
+              var snapBtn = document.createElement('button');
+              snapBtn.type = 'button';
+              snapBtn.textContent = '📷';
+              snapBtn.title = '현재 화면 고화질 PNG 저장';
+              snapBtn.style.cssText = btnCss + 'font-size:17px;';
+              snapBtn.onclick = function() {
+                panel.style.display = 'none';
+                exportHighResPng(snapBtn);
+              };
+
+              var panel = document.createElement('div');
+              panel.style.cssText = 'display:none;background:rgba(20,24,33,0.95);color:#fff;border:1px solid rgba(255,255,255,0.24);border-radius:12px;padding:10px;min-width:186px;box-shadow:0 6px 20px rgba(0,0,0,0.5);font-size:13px;';
+
+              function makeRow(labelText, getVal, onDelta) {
+                var row = document.createElement('div');
+                row.style.cssText = 'display:flex;align-items:center;justify-content:space-between;gap:6px;margin-bottom:8px;';
+                var lbl = document.createElement('span');
+                lbl.textContent = labelText;
+                lbl.style.cssText = 'font-size:12px;color:#e2e8f0;white-space:nowrap;';
+                var grp = document.createElement('div');
+                grp.style.cssText = 'display:flex;align-items:center;gap:4px;';
+                var bStyle = 'width:28px;height:28px;border-radius:6px;border:1px solid rgba(255,255,255,0.28);background:#334155;color:#fff;font-size:16px;font-weight:700;line-height:1;cursor:pointer;';
+                var minus = document.createElement('button');
+                minus.type = 'button';
+                minus.textContent = '-';
+                minus.style.cssText = bStyle;
+                var valEl = document.createElement('span');
+                valEl.style.cssText = 'min-width:42px;text-align:center;font-size:12px;font-weight:700;color:#38bdf8;';
+                var plus = document.createElement('button');
+                plus.type = 'button';
+                plus.textContent = '+';
+                plus.style.cssText = bStyle;
+                function sync() { valEl.textContent = Math.round(getVal() * 100) + '%'; }
+                minus.onclick = function() { onDelta(-0.1); sync(); };
+                plus.onclick = function() { onDelta(0.1); sync(); };
+                sync();
+                grp.appendChild(minus);
+                grp.appendChild(valEl);
+                grp.appendChild(plus);
+                row.appendChild(lbl);
+                row.appendChild(grp);
+                return { row: row, sync: sync };
+              }
+
+              var rDim = makeRow('치수 글자', function() { return dimScale; }, function(d) {
+                dimScale = Math.round(Math.min(4.0, Math.max(0.5, dimScale + d)) * 10) / 10;
+                window.__cadDimScale = dimScale;
+                localStorage.setItem('cad_dim_scale', String(dimScale));
+                redrawCanvas();
+              });
+
+              var rNote = makeRow('도면 글자', function() { return noteScale; }, function(d) {
+                noteScale = Math.round(Math.min(3.0, Math.max(0.5, noteScale + d)) * 10) / 10;
+                window.__cadNoteScale = noteScale;
+                localStorage.setItem('cad_note_scale', String(noteScale));
+                redrawCanvas();
+              });
+
+              var rUi = makeRow('메뉴 글자', function() { return uiScale; }, function(d) {
+                uiScale = Math.round(Math.min(1.6, Math.max(0.7, uiScale + d)) * 10) / 10;
+                localStorage.setItem('cad_ui_scale', String(uiScale));
+                applyUiScale();
+              });
+
+              var reset = document.createElement('button');
+              reset.type = 'button';
+              reset.textContent = '기본값 (100%)';
+              reset.style.cssText = 'width:100%;height:28px;border-radius:6px;border:1px solid rgba(255,255,255,0.22);background:#1e293b;color:#cbd5e1;font-size:12px;cursor:pointer;';
+              reset.onclick = function() {
+                dimScale = 1;
+                noteScale = 1;
+                uiScale = 1;
+                window.__cadDimScale = 1;
+                window.__cadNoteScale = 1;
+                localStorage.setItem('cad_dim_scale', '1');
+                localStorage.setItem('cad_note_scale', '1');
+                localStorage.setItem('cad_ui_scale', '1');
+                rDim.sync();
+                rNote.sync();
+                rUi.sync();
+                applyUiScale();
+                redrawCanvas();
+              };
+
+              panel.appendChild(rDim.row);
+              panel.appendChild(rNote.row);
+              panel.appendChild(rUi.row);
+              panel.appendChild(reset);
+
+              toggle.onclick = function() {
+                panel.style.display = (panel.style.display === 'none') ? 'block' : 'none';
+              };
+
+              ['touchstart', 'touchmove', 'pointerdown', 'mousedown'].forEach(function(ev) {
+                wrap.addEventListener(ev, function(e) { e.stopPropagation(); }, { passive: true });
+              });
+
+              wrap.appendChild(toggle);
+              wrap.appendChild(panel);
+              wrap.appendChild(snapBtn);
+              document.body.appendChild(wrap);
+
+              if (uiScale !== 1) {
+                applyUiScale();
+                setTimeout(applyUiScale, 600);
+              }
+            }
+
+            if (document.readyState === 'loading') {
+              document.addEventListener('DOMContentLoaded', mountControl);
+            } else {
+              mountControl();
+            }
+          })();
+          </script>"""
+
           for html in glob.glob(os.path.join(os.environ["PROJ_DIR"], "app/src/main/assets/**/*.html"), recursive=True):
               txt = open(html, encoding="utf-8").read()
-              if "appassets.androidplatform.net/assets/" not in txt:
+              txt = re.sub(
+                  r'Math\.min\(\s*(?:window\.)?devicePixelRatio(?:\s*\|\|\s*1)?\s*,\s*[0-9.]+\s*\)',
+                  r'(window.__cadExportDpr || \g<0>)',
+                  txt
+              )
+              inject = ""
+              if "cad-wasm-shim" not in txt and "appassets.androidplatform.net/assets/" not in txt:
+                  inject += wasm_shim + "\n"
+              if "cad-enhance-script" not in txt:
+                  inject += enhance_shim + "\n"
+              if inject:
                   if "<head>" in txt:
-                      txt = txt.replace("<head>", "<head>\n" + shim, 1)
+                      txt = txt.replace("<head>", "<head>\n" + inject, 1)
                   else:
-                      txt = shim + "\n" + txt
+                      txt = inject + txt
                   open(html, "w", encoding="utf-8").write(txt)
           PYEOF
 
