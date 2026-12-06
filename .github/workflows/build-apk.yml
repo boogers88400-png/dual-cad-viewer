@@ -1,3 +1,4 @@
+
 name: Build CAD Viewer APK
 
 on:
@@ -21,9 +22,10 @@ jobs:
           else
             PROJ_DIR=$(find "$GITHUB_WORKSPACE" -maxdepth 4 -name "build.gradle.kts" -path "*/app/*" | head -n 1 | xargs dirname | xargs dirname)
           fi
+          export PROJ_DIR
           echo "Using PROJ_DIR=$PROJ_DIR"
           echo "PROJ_DIR=$PROJ_DIR" >> "$GITHUB_ENV"
-          python3 -c 'import glob, os;
+          python3 -c 'import glob, os
           for p in glob.glob(os.path.join(os.environ["PROJ_DIR"], "app/src/main/java/**/MainActivity.kt"), recursive=True):
               s = open(p, encoding="utf-8").read().replace("CAD 파일만 열 수 있습니다.\n(2D:", "CAD 파일만 열 수 있습니다.\\n(2D:")
               open(p, "w", encoding="utf-8").write(s)'
@@ -37,7 +39,7 @@ jobs:
           mkdir -p /tmp/cad_deps && cd /tmp/cad_deps
           npm init -y
           npm install --no-save @mlightcad/libredwg-web@0.9.4 occt-import-js@0.0.22 three@0.147.0
-          ASSETS_LIBS="$PROJ_DIR/app/src/main/assets/libs"
+          ASSETS_LIBS="${{ env.PROJ_DIR }}/app/src/main/assets/libs"
           mkdir -p "$ASSETS_LIBS/libredwg/dist" "$ASSETS_LIBS/libredwg/wasm" "$ASSETS_LIBS/occt" "$ASSETS_LIBS/three/build" "$ASSETS_LIBS/three/examples/js/controls" "$ASSETS_LIBS/three/examples/js/loaders"
           cp -r node_modules/@mlightcad/libredwg-web/dist/* "$ASSETS_LIBS/libredwg/dist/"
           cp -r node_modules/@mlightcad/libredwg-web/wasm/* "$ASSETS_LIBS/libredwg/wasm/"
