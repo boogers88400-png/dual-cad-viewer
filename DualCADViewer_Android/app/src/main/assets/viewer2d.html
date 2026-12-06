@@ -1,0 +1,1022 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>2D CAD 엔진 (DWG · DXF)</title>
+  <style>
+    * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+    html, body {
+      margin: 0; padding: 0; width: 100%; height: 100%;
+      overflow: hidden; background: #0b1120; color: #f8fafc;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Noto Sans KR", sans-serif;
+      touch-action: none; user-select: none;
+    }
+    #cad-canvas {
+      position: absolute; inset: 0; width: 100%; height: 100%; display: block;
+    }
+
+    .topbar {
+      position: fixed; top: 0; left: 0; right: 0; z-index: 30;
+      display: flex; align-items: center; gap: 6px; padding: 8px 10px;
+      background: rgba(15, 23, 42, 0.94);
+      border-bottom: 1px solid rgba(148, 163, 184, 0.22);
+    }
+    .engine-pill {
+      padding: 4px 8px; border-radius: 6px; font-size: 11px; font-weight: 800;
+      background: #059669; color: #fff; flex-shrink: 0;
+    }
+    .btn {
+      appearance: none; border: 1px solid rgba(148, 163, 184, 0.22);
+      border-radius: 9px; padding: 8px 11px; font-size: 12px; font-weight: 700;
+      color: #e2e8f0; background: #1e293b; cursor: pointer;
+      display: inline-flex; align-items: center; justify-content: center;
+      white-space: nowrap; flex-shrink: 0;
+    }
+    .btn.primary { background: #2563eb; color: #fff; border-color: transparent; }
+    .btn.active { background: #059669; color: #fff; border-color: #10b981; }
+    .btn:active { transform: scale(0.97); }
+    .file-title {
+      flex: 1; min-width: 0; font-size: 13px; font-weight: 600;
+      color: #e2e8f0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+    }
+
+    .hud-top {
+      position: fixed; top: 52px; left: 10px; right: 10px; z-index: 20;
+      display: flex; flex-wrap: wrap; gap: 5px; pointer-events: none;
+    }
+    .badge {
+      background: rgba(15, 23, 42, 0.88);
+      border: 1px solid rgba(148, 163, 184, 0.24);
+      border-radius: 999px; padding: 4px 10px; font-size: 11px; color: #cbd5e1;
+    }
+    .badge strong { color: #38bdf8; }
+    .badge.ok strong { color: #34d399; }
+    .badge.err strong { color: #f87171; }
+
+    .tool-banner {
+      position: fixed; top: 88px; left: 10px; right: 10px; z-index: 22;
+      display: none; align-items: center; justify-content: space-between; gap: 8px;
+      padding: 8px 12px; border-radius: 11px;
+      background: rgba(6, 78, 59, 0.95);
+      border: 1px solid rgba(52, 211, 153, 0.55);
+      font-size: 12px; color: #ecfdf5;
+    }
+    .tool-banner.show { display: flex; }
+    .tool-banner strong { color: #fde047; }
+
+    .layer-drawer {
+      position: fixed; top: 52px; right: 0; bottom: 58px; width: 256px; max-width: 80vw;
+      z-index: 28; display: none; flex-direction: column;
+      background: rgba(15, 23, 42, 0.97);
+      border-left: 1px solid rgba(148, 163, 184, 0.28);
+    }
+    .layer-drawer.open { display: flex; }
+    .layer-head {
+      display: flex; align-items: center; justify-content: space-between;
+      padding: 10px 12px; border-bottom: 1px solid rgba(148, 163, 184, 0.2);
+      font-size: 13px; font-weight: 700;
+    }
+    .layer-actions { display: flex; gap: 6px; padding: 8px 10px; border-bottom: 1px solid rgba(148, 163, 184, 0.15); }
+    .layer-list { flex: 1; overflow-y: auto; padding: 6px 8px; display: flex; flex-direction: column; gap: 4px; }
+    .layer-item {
+      display: flex; align-items: center; gap: 8px; padding: 7px 8px; border-radius: 8px;
+      background: rgba(30, 41, 59, 0.8); cursor: pointer; font-size: 12px; color: #e2e8f0;
+    }
+    .layer-item.off { opacity: 0.45; }
+    .layer-swatch { width: 12px; height: 12px; border-radius: 3px; flex-shrink: 0; border: 1px solid rgba(255,255,255,0.35); }
+    .layer-name { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .layer-cnt { font-size: 11px; color: #94a3b8; }
+
+    .bottombar {
+      position: fixed; bottom: 10px; left: 10px; right: 10px; z-index: 25;
+      display: flex; justify-content: center; pointer-events: none;
+    }
+    .tool-row {
+      pointer-events: auto; display: flex; gap: 5px; padding: 5px; border-radius: 13px;
+      background: rgba(15, 23, 42, 0.94); border: 1px solid rgba(148, 163, 184, 0.25);
+      max-width: 100%; overflow-x: auto;
+    }
+    .tbtn {
+      border: none; border-radius: 9px; padding: 8px 11px; font-size: 12px; font-weight: 700;
+      color: #e2e8f0; background: #1e293b; cursor: pointer; white-space: nowrap;
+    }
+    .tbtn:active { background: #2563eb; color: #fff; }
+    .tbtn.active { background: #059669; color: #fff; }
+
+    #loading {
+      position: fixed; inset: 0; z-index: 45;
+      display: none; flex-direction: column; align-items: center; justify-content: center;
+      background: rgba(11, 17, 32, 0.9); gap: 12px; padding: 20px; text-align: center;
+    }
+    .spinner {
+      width: 38px; height: 38px; border-radius: 50%;
+      border: 4px solid rgba(148, 163, 184, 0.25); border-top-color: #34d399;
+      animation: spin 0.8s linear infinite;
+    }
+    @keyframes spin { to { transform: rotate(360deg); } }
+    #loading-text { font-size: 13px; font-weight: 600; color: #e2e8f0; }
+  </style>
+</head>
+<body>
+  <canvas id="cad-canvas"></canvas>
+
+  <div class="topbar">
+    <button type="button" class="btn primary" id="btn-open">📂 열기</button>
+    <span class="engine-pill">2D</span>
+    <div class="file-title" id="file-name">도면 불러오는 중...</div>
+    <button type="button" class="btn" id="btn-layers">레이어</button>
+    <button type="button" class="btn" id="btn-theme">배경</button>
+  </div>
+
+  <div class="hud-top">
+    <div class="badge ok" id="badge-status">상태: <strong>2D 엔진 대기</strong></div>
+    <div class="badge" id="badge-size">크기: <strong>-</strong></div>
+    <div class="badge" id="badge-coord">좌표: <strong>X 0.00, Y 0.00</strong></div>
+  </div>
+
+  <div class="tool-banner" id="tool-banner">
+    <span id="tool-banner-text">도면 위 점을 터치하세요</span>
+    <button type="button" class="btn" id="btn-tool-clear" style="padding:4px 9px; font-size:11px;">지우기</button>
+  </div>
+
+  <div class="layer-drawer" id="layer-drawer">
+    <div class="layer-head">
+      <span>레이어 관리</span>
+      <button type="button" class="btn" id="btn-layer-close" style="padding:4px 8px;">✕</button>
+    </div>
+    <div class="layer-actions">
+      <button type="button" class="btn" id="btn-layer-all-on" style="flex:1;">전체 켜기</button>
+      <button type="button" class="btn" id="btn-layer-all-off" style="flex:1;">전체 끄기</button>
+    </div>
+    <div class="layer-list" id="layer-list"></div>
+  </div>
+
+  <div id="loading">
+    <div class="spinner"></div>
+    <div id="loading-text">2D 도면 분석 중...</div>
+  </div>
+
+  <div class="bottombar">
+    <div class="tool-row">
+      <button type="button" class="tbtn active" data-tool="pan">✋ 이동</button>
+      <button type="button" class="tbtn" data-tool="dist">📏 거리측정</button>
+      <button type="button" class="tbtn" data-tool="circle">⭕ 홀(Ø)조회</button>
+      <button type="button" class="tbtn active" id="btn-snap">🧲 스냅ON</button>
+      <button type="button" class="tbtn active" id="btn-text-toggle">문자</button>
+      <button type="button" class="tbtn" id="btn-grid-toggle">격자</button>
+      <button type="button" class="tbtn" id="btn-fit">맞춤</button>
+    </div>
+  </div>
+
+  <script>
+    (function () {
+      'use strict';
+
+      var canvas = document.getElementById('cad-canvas');
+      var ctx = canvas.getContext('2d');
+      var fileNameEl = document.getElementById('file-name');
+      var badgeStatus = document.getElementById('badge-status');
+      var badgeSize = document.getElementById('badge-size');
+      var badgeCoord = document.getElementById('badge-coord');
+      var toolBanner = document.getElementById('tool-banner');
+      var toolBannerText = document.getElementById('tool-banner-text');
+      var layerDrawer = document.getElementById('layer-drawer');
+      var layerListEl = document.getElementById('layer-list');
+      var loadingEl = document.getElementById('loading');
+      var loadingText = document.getElementById('loading-text');
+
+      // 오프라인 내장 WASM 우선 -> 실패 시 CDN 자동 폴백
+      var WASM_SOURCES = [
+        {
+          mod: './libs/libredwg/dist/libredwg-web.js',
+          wasmDir: './libs/libredwg/wasm/'
+        },
+        {
+          mod: 'https://cdn.jsdelivr.net/npm/@mlightcad/libredwg-web@0.9.4/dist/libredwg-web.js',
+          wasmDir: 'https://cdn.jsdelivr.net/npm/@mlightcad/libredwg-web@0.9.4/wasm/'
+        }
+      ];
+      var libreDwgCtx = null;
+
+      async function ensureLibreDwg() {
+        if (libreDwgCtx) return libreDwgCtx;
+        var lastErr = null;
+        for (var i = 0; i < WASM_SOURCES.length; i++) {
+          var cfg = WASM_SOURCES[i];
+          try {
+            setLoading(true, i === 0 ? '내장 DWG WASM 엔진 시작 중...' : '온라인 DWG WASM 엔진 로딩 중...');
+            var mod = await import(cfg.mod);
+            var LibreDwg = mod.LibreDwg || (mod.default && mod.default.LibreDwg);
+            var Dwg_File_Type = mod.Dwg_File_Type || (mod.default && mod.default.Dwg_File_Type) || { DWG: 0, DXF: 1 };
+            var api = await LibreDwg.create(cfg.wasmDir);
+            libreDwgCtx = { api: api, Dwg_File_Type: Dwg_File_Type };
+            return libreDwgCtx;
+          } catch (e) {
+            console.warn('LibreDWG source failed:', cfg.mod, e);
+            lastErr = e;
+          }
+        }
+        throw new Error('DWG WASM 엔진 초기화 실패: ' + (lastErr ? lastErr.message : '알 수 없는 오류'));
+      }
+
+      var THEMES = [
+        { name: '다크', bg: '#0b1120', grid: 'rgba(148,163,184,0.12)', axisX: 'rgba(239,68,68,0.45)', axisY: 'rgba(34,197,94,0.45)', fg: '#f8fafc', dark: true },
+        { name: '화이트', bg: '#f8fafc', grid: 'rgba(15,23,42,0.09)', axisX: 'rgba(220,38,38,0.45)', axisY: 'rgba(22,163,74,0.45)', fg: '#0f172a', dark: false },
+        { name: '청사진', bg: '#0c2461', grid: 'rgba(147,197,253,0.15)', axisX: 'rgba(252,165,165,0.45)', axisY: 'rgba(134,239,172,0.45)', fg: '#eff6ff', dark: true }
+      ];
+      var themeIdx = 0;
+
+      var cam = { x: 0, y: 0, scale: 3 };
+      var viewW = window.innerWidth, viewH = window.innerHeight;
+      var dpr = Math.min(window.devicePixelRatio || 1, 3);
+
+      var doc = { mode: 'empty', layers: {}, items: [], snapPts: [], circles: [], bounds: { minX: -50, maxX: 50, minY: -50, maxY: 50 }, svgImg: null };
+      var activeTool = 'pan', snapEnabled = true, showTexts = true, showGrid = false;
+      var measurePts = [], inspectedCircle = null, hoverSnap = null, lastTapTime = 0;
+
+      function setStatus(msg, cls) {
+        badgeStatus.className = 'badge ' + (cls || 'ok');
+        badgeStatus.innerHTML = '상태: <strong>' + msg + '</strong>';
+      }
+      function setLoading(show, msg) {
+        if (msg) loadingText.textContent = msg;
+        loadingEl.style.display = show ? 'flex' : 'none';
+      }
+      function resizeCanvas() {
+        viewW = window.innerWidth; viewH = window.innerHeight;
+        dpr = Math.min(window.devicePixelRatio || 1, 3);
+        canvas.width = Math.round(viewW * dpr); canvas.height = Math.round(viewH * dpr);
+        canvas.style.width = viewW + 'px'; canvas.style.height = viewH + 'px';
+        requestRender();
+      }
+      function worldToScreen(wx, wy) { return { x: (wx - cam.x) * cam.scale + viewW * 0.5, y: viewH * 0.5 - (wy - cam.y) * cam.scale }; }
+      function screenToWorld(sx, sy) { return { x: (sx - viewW * 0.5) / cam.scale + cam.x, y: (viewH * 0.5 - sy) / cam.scale + cam.y }; }
+
+      var ACI_MAP = {
+        1: '#ff3b30', 2: '#ffd60a', 3: '#30d158', 4: '#32ade6', 5: '#3b82f6',
+        6: '#e879f9', 7: '#f8fafc', 8: '#64748b', 9: '#94a3b8',
+        10: '#ef4444', 20: '#f97316', 30: '#fb923c', 40: '#f59e0b',
+        50: '#eab308', 60: '#84cc16', 70: '#22c55e', 90: '#14b8a6',
+        130: '#0ea5e9', 150: '#38bdf8', 170: '#3b82f6', 190: '#6366f1',
+        210: '#a855f7', 230: '#ec4899', 250: '#475569', 255: '#ffffff'
+      };
+      function resolveColor(aci, trueCol) {
+        var th = THEMES[themeIdx];
+        if (trueCol && typeof trueCol === 'number' && trueCol > 0) {
+          var hRgb = '#' + (trueCol & 0xffffff).toString(16).padStart(6, '0');
+          if (!th.dark && (hRgb === '#ffffff' || hRgb === '#f8fafc')) return '#0f172a';
+          return hRgb;
+        }
+        if (!aci || aci === 7 || aci === 256 || aci === 0) return th.fg;
+        var a = Math.abs(aci);
+        var hex = ACI_MAP[a] || ACI_MAP[a % 10] || '#38bdf8';
+        if (!th.dark) {
+          if (hex === '#f8fafc' || hex === '#ffffff') return '#0f172a';
+          if (hex === '#ffd60a' || hex === '#eab308') return '#b45309';
+          if (hex === '#32ade6' || hex === '#38bdf8') return '#0284c7';
+          if (hex === '#30d158') return '#15803d';
+        }
+        return hex;
+      }
+
+      function cleanCadText(raw) {
+        if (!raw) return '';
+        return String(raw)
+          .replace(/\\P/gi, '\n').replace(/\\~/g, ' ')
+          .replace(/\{\\[^;]+;([^}]*)\}/g, '$1').replace(/\\[A-Za-z][^;]*;/g, '')
+          .replace(/[{}]/g, '').replace(/%%c/gi, 'Ø').replace(/%%d/gi, '°').replace(/%%p/gi, '±').trim();
+      }
+      function classifyLtype(lt) {
+        if (!lt) return 'solid';
+        var u = String(lt).toUpperCase();
+        if (u.indexOf('CENTER') !== -1 || u.indexOf('DASHDOT') !== -1) return 'center';
+        if (u.indexOf('HIDDEN') !== -1 || u.indexOf('DASH') !== -1) return 'dash';
+        if (u.indexOf('DOT') !== -1) return 'dot';
+        return 'solid';
+      }
+      function evalBSpline(controlPts, knots, degree, samples) {
+        var n = controlPts.length - 1, p = Math.min(degree || 3, n);
+        if (n < 1) return controlPts;
+        var U = knots;
+        if (!U || U.length < n + p + 2) {
+          U = [];
+          for (var i = 0; i <= n + p + 1; i++) U.push(i <= p ? 0 : (i >= n + 1 ? 1 : (i - p) / (n - p + 1)));
+        }
+        var uStart = U[p], uEnd = U[n + 1];
+        if (uEnd <= uStart) return controlPts;
+        function basis(i, k, u) {
+          if (k === 0) return (u === uEnd) ? ((u >= U[i] && u <= U[i + 1] && i === n) ? 1 : 0) : ((u >= U[i] && u < U[i + 1]) ? 1 : 0);
+          var d1 = U[i + k] - U[i], d2 = U[i + k + 1] - U[i + 1];
+          return (d1 > 1e-10 ? ((u - U[i]) / d1) * basis(i, k - 1, u) : 0) + (d2 > 1e-10 ? ((U[i + k + 1] - u) / d2) * basis(i + 1, k - 1, u) : 0);
+        }
+        var out = [], cnt = Math.max(16, Math.min(96, samples || controlPts.length * 8));
+        for (var s = 0; s <= cnt; s++) {
+          var u = uStart + (uEnd - uStart) * (s / cnt), x = 0, y = 0, wSum = 0;
+          for (var j = 0; j <= n; j++) { var b = basis(j, p, u); if (b > 0) { x += b * controlPts[j].x; y += b * controlPts[j].y; wSum += b; } }
+          if (wSum > 1e-8) out.push({ x: x / wSum, y: y / wSum });
+        }
+        return out.length >= 2 ? out : controlPts;
+      }
+      function bulgeToArcData(p1, p2, bulge) {
+        var dx = p2.x - p1.x, dy = p2.y - p1.y, chord = Math.hypot(dx, dy);
+        if (chord < 1e-8 || Math.abs(bulge) < 1e-6) return null;
+        var theta = 4 * Math.atan(bulge), radius = Math.abs(chord / (2 * Math.sin(theta / 2)));
+        var distToCenter = radius - Math.abs(bulge) * (chord / 2);
+        var mx = (p1.x + p2.x) * 0.5, my = (p1.y + p2.y) * 0.5;
+        var nx = -dy / chord, ny = dx / chord, sign = bulge > 0 ? 1 : -1;
+        if (Math.abs(theta) > Math.PI) sign = -sign;
+        var cx = mx + sign * nx * distToCenter, cy = my + sign * ny * distToCenter;
+        var aStart = Math.atan2(p1.y - cy, p1.x - cx);
+        return { cx: cx, cy: cy, r: radius, aStart: aStart, aEnd: aStart + theta, ccw: bulge > 0 };
+      }
+
+      // LibreDWG Database 변환
+      function convertLibreDwgDb(db) {
+        var layers = {}, layerDefs = {}, blocks = {}, items = [], snapPts = [], circles = [];
+        var minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
+
+        var layerEntries = (db && db.tables && db.tables.LAYER && db.tables.LAYER.entries) ? db.tables.LAYER.entries : [];
+        for (var li = 0; li < layerEntries.length; li++) {
+          var le = layerEntries[li]; if (!le || !le.name) continue;
+          var aciL = (typeof le.colorIndex === 'number') ? Math.abs(le.colorIndex) : (typeof le.color === 'number' ? Math.abs(le.color) : 7);
+          layerDefs[le.name] = { aci: aciL, ltype: le.lineType || le.linetype || 'CONTINUOUS', off: !!le.off || !!le.frozen || (typeof le.colorIndex === 'number' && le.colorIndex < 0) };
+        }
+        var blkEntries = (db && db.tables && db.tables.BLOCK_RECORD && db.tables.BLOCK_RECORD.entries) ? db.tables.BLOCK_RECORD.entries : [];
+        for (var bi = 0; bi < blkEntries.length; bi++) {
+          var be = blkEntries[bi]; if (!be || !be.name) continue;
+          var bp = be.basePoint || be.position || { x: 0, y: 0 };
+          blocks[be.name] = { x: bp.x || 0, y: bp.y || 0, entities: Array.isArray(be.entities) ? be.entities : [] };
+        }
+        function ensureLayer(name) {
+          var key = name || '0';
+          if (!layers[key]) {
+            var def = layerDefs[key];
+            layers[key] = { name: key, aci: def ? def.aci : 7, ltype: def ? def.ltype : 'CONTINUOUS', visible: def ? !def.off : true, count: 0 };
+          }
+          return layers[key];
+        }
+        function expandBounds(x, y) {
+          if (!isFinite(x) || !isFinite(y)) return;
+          if (x < minX) minX = x; if (x > maxX) maxX = x; if (y < minY) minY = y; if (y > maxY) maxY = y;
+        }
+        function addSnap(x, y, kind, layer) { if (snapPts.length < 30000 && isFinite(x) && isFinite(y)) snapPts.push({ x: x, y: y, kind: kind, layer: layer }); }
+        function tfPt(x, y, tf) { var lx = (x - tf.bx) * tf.sx, ly = (y - tf.by) * tf.sy; return { x: lx * tf.cos - ly * tf.sin + tf.tx, y: lx * tf.sin + ly * tf.cos + tf.ty }; }
+        function getXY(pt) {
+          if (!pt) return { x: 0, y: 0 };
+          if (Array.isArray(pt)) return { x: Number(pt[0]) || 0, y: Number(pt[1]) || 0 };
+          return { x: Number(pt.x) || 0, y: Number(pt.y) || 0 };
+        }
+
+        function emitDwgEntity(ent, tf, depth, parentLayer, parentAci) {
+          if (!ent || depth > 8) return;
+          var t = String(ent.type || '').toUpperCase();
+          var layerName = (ent.layer && ent.layer !== '0') ? ent.layer : (parentLayer || ent.layer || '0');
+          var lInfo = ensureLayer(layerName);
+          var rawAci = (typeof ent.colorIndex === 'number') ? ent.colorIndex : ent.color;
+          var aci = (rawAci && rawAci !== 256 && rawAci !== 0) ? rawAci : (rawAci === 0 && parentAci ? parentAci : lInfo.aci);
+          var trueCol = (typeof ent.color === 'number' && ent.color > 256) ? ent.color : null;
+          var ltype = classifyLtype(ent.lineType || ent.linetype || lInfo.ltype);
+
+          var blkName = ent.name || ent.blockName;
+          if ((t === 'INSERT' || t.indexOf('DIMENSION') !== -1) && blkName && blocks[blkName]) {
+            var blk = blocks[blkName];
+            var insPt = getXY(ent.insertionPoint || ent.position || { x: 0, y: 0 });
+            var origin = (t.indexOf('DIMENSION') !== -1) ? tfPt(0, 0, tf) : tfPt(insPt.x, insPt.y, tf);
+            var rotVal = Number(ent.rotation || 0);
+            var angRad = (Math.abs(rotVal) > Math.PI * 2 + 0.01) ? (rotVal * Math.PI / 180) : rotVal;
+            var sx = (t === 'INSERT' && ent.xScale) ? Number(ent.xScale) : 1;
+            var sy = (t === 'INSERT' && ent.yScale) ? Number(ent.yScale) : 1;
+            var nextAng = tf.ang + (t === 'INSERT' ? angRad : 0);
+            var childTf = { bx: blk.x || 0, by: blk.y || 0, sx: tf.sx * sx, sy: tf.sy * sy, ang: nextAng, cos: Math.cos(nextAng), sin: Math.sin(nextAng), tx: origin.x, ty: origin.y };
+            for (var k = 0; k < blk.entities.length; k++) emitDwgEntity(blk.entities[k], childTf, depth + 1, layerName, aci);
+            return;
+          }
+
+          lInfo.count++;
+          if (t === 'LINE') {
+            var pA = getXY(ent.startPoint || ent.start), pB = getXY(ent.endPoint || ent.end);
+            var a = tfPt(pA.x, pA.y, tf), b = tfPt(pB.x, pB.y, tf);
+            items.push({ type: 'seg', x0: a.x, y0: a.y, x1: b.x, y1: b.y, layer: layerName, aci: aci, trueCol: trueCol, ltype: ltype });
+            expandBounds(a.x, a.y); expandBounds(b.x, b.y);
+            addSnap(a.x, a.y, '끝점', layerName); addSnap(b.x, b.y, '끝점', layerName); addSnap((a.x + b.x) * 0.5, (a.y + b.y) * 0.5, '중점', layerName);
+          } else if (t === 'LWPOLYLINE' || t === 'POLYLINE2D' || t === 'POLYLINE3D' || t === 'POLYLINE' || t === 'LEADER') {
+            var verts = ent.vertices || ent.points || []; if (verts.length < 2) return;
+            var closed = !!ent.closed || (((ent.flag || ent.flags || 0) & 1) === 1);
+            var cnt = closed ? verts.length : verts.length - 1;
+            for (var pi = 0; pi < cnt; pi++) {
+              var v0 = verts[pi], v1 = verts[(pi + 1) % verts.length], vp0 = getXY(v0), vp1 = getXY(v1);
+              var arc = bulgeToArcData(vp0, vp1, Number(v0.bulge || 0));
+              if (arc && Math.abs(Math.abs(tf.sx) - Math.abs(tf.sy)) < 1e-4) {
+                var c = tfPt(arc.cx, arc.cy, tf), r = arc.r * Math.abs(tf.sx);
+                var s0 = tfPt(vp0.x, vp0.y, tf), s1 = tfPt(vp1.x, vp1.y, tf);
+                var a0 = Math.atan2(s0.y - c.y, s0.x - c.x), a1 = Math.atan2(s1.y - c.y, s1.x - c.x);
+                var ccw = ((tf.sx * tf.sy) < 0) ? !arc.ccw : arc.ccw;
+                items.push({ type: 'arc', cx: c.x, cy: c.y, r: r, a0: a0, a1: a1, ccw: ccw, layer: layerName, aci: aci, trueCol: trueCol, ltype: ltype });
+                circles.push({ cx: c.x, cy: c.y, r: r, layer: layerName, isArc: true });
+                expandBounds(s0.x, s0.y); expandBounds(s1.x, s1.y);
+                addSnap(s0.x, s0.y, '끝점', layerName); addSnap(s1.x, s1.y, '끝점', layerName); addSnap(c.x, c.y, '중심', layerName);
+              } else {
+                var q0 = tfPt(vp0.x, vp0.y, tf), q1 = tfPt(vp1.x, vp1.y, tf);
+                items.push({ type: 'seg', x0: q0.x, y0: q0.y, x1: q1.x, y1: q1.y, layer: layerName, aci: aci, trueCol: trueCol, ltype: ltype });
+                expandBounds(q0.x, q0.y); expandBounds(q1.x, q1.y);
+                addSnap(q0.x, q0.y, '끝점', layerName); addSnap(q1.x, q1.y, '끝점', layerName); addSnap((q0.x + q1.x) * 0.5, (q0.y + q1.y) * 0.5, '중점', layerName);
+              }
+            }
+          } else if (t === 'CIRCLE') {
+            var rC = Number(ent.radius || 0) * Math.abs(tf.sx); if (rC <= 0) return;
+            var cp = getXY(ent.center), cc = tfPt(cp.x, cp.y, tf);
+            items.push({ type: 'circle', cx: cc.x, cy: cc.y, r: rC, layer: layerName, aci: aci, trueCol: trueCol, ltype: ltype });
+            circles.push({ cx: cc.x, cy: cc.y, r: rC, layer: layerName, isArc: false });
+            expandBounds(cc.x - rC, cc.y - rC); expandBounds(cc.x + rC, cc.y + rC);
+            addSnap(cc.x, cc.y, '중심', layerName);
+            addSnap(cc.x + rC, cc.y, '사분점', layerName); addSnap(cc.x - rC, cc.y, '사분점', layerName);
+            addSnap(cc.x, cc.y + rC, '사분점', layerName); addSnap(cc.x, cc.y - rC, '사분점', layerName);
+          } else if (t === 'ARC') {
+            var rawR = Number(ent.radius || 0), rA = rawR * Math.abs(tf.sx); if (rA <= 0) return;
+            var ap = getXY(ent.center), ac = tfPt(ap.x, ap.y, tf);
+            var sa = Number(ent.startAngle || 0), ea = Number(ent.endAngle || 0);
+            var sp0 = tfPt(ap.x + rawR * Math.cos(sa), ap.y + rawR * Math.sin(sa), tf);
+            var sp1 = tfPt(ap.x + rawR * Math.cos(ea), ap.y + rawR * Math.sin(ea), tf);
+            var a0w = Math.atan2(sp0.y - ac.y, sp0.x - ac.x), a1w = Math.atan2(sp1.y - ac.y, sp1.x - ac.x);
+            items.push({ type: 'arc', cx: ac.x, cy: ac.y, r: rA, a0: a0w, a1: a1w, ccw: (tf.sx * tf.sy) >= 0, layer: layerName, aci: aci, trueCol: trueCol, ltype: ltype });
+            circles.push({ cx: ac.x, cy: ac.y, r: rA, layer: layerName, isArc: true });
+            expandBounds(sp0.x, sp0.y); expandBounds(sp1.x, sp1.y);
+            addSnap(ac.x, ac.y, '중심', layerName); addSnap(sp0.x, sp0.y, '끝점', layerName); addSnap(sp1.x, sp1.y, '끝점', layerName);
+          } else if (t === 'ELLIPSE') {
+            var ec = getXY(ent.center), maj = getXY(ent.majorAxisEndPoint || { x: 1, y: 0 }), ratio = Number(ent.axisRatio || 1);
+            var u0 = (ent.startAngle !== undefined) ? Number(ent.startAngle) : 0, u1 = (ent.endAngle !== undefined) ? Number(ent.endAngle) : Math.PI * 2;
+            var sweep = u1 - u0; if (sweep <= 1e-6) sweep += Math.PI * 2;
+            var minorX = -maj.y * ratio, minorY = maj.x * ratio, prev = null;
+            for (var ei = 0; ei <= 48; ei++) {
+              var u = u0 + (sweep * ei) / 48;
+              var ep = tfPt(ec.x + maj.x * Math.cos(u) + minorX * Math.sin(u), ec.y + maj.y * Math.cos(u) + minorY * Math.sin(u), tf);
+              expandBounds(ep.x, ep.y);
+              if (prev) items.push({ type: 'seg', x0: prev.x, y0: prev.y, x1: ep.x, y1: ep.y, layer: layerName, aci: aci, trueCol: trueCol, ltype: ltype });
+              prev = ep;
+            }
+          } else if (t === 'SPLINE') {
+            var cPts = (ent.controlPoints || []).map(getXY), fPts = (ent.fitPoints || []).map(getXY);
+            var ptsS = (cPts.length >= 2) ? evalBSpline(cPts, ent.knots, ent.degree || 3, cPts.length * 8) : fPts;
+            if (ptsS.length >= 2) {
+              var prevS = null;
+              for (var si = 0; si < ptsS.length; si++) {
+                var tp = tfPt(ptsS[si].x, ptsS[si].y, tf); expandBounds(tp.x, tp.y);
+                if (prevS) items.push({ type: 'seg', x0: prevS.x, y0: prevS.y, x1: tp.x, y1: tp.y, layer: layerName, aci: aci, trueCol: trueCol, ltype: ltype });
+                prevS = tp;
+              }
+            }
+          } else if (t === 'SOLID' || t === '3DFACE') {
+            var rawCs = [ent.corner1, ent.corner2, ent.corner3, ent.corner4].filter(Boolean);
+            if (rawCs.length >= 3) {
+              var cs = rawCs.map(function (c) { var g = getXY(c); return tfPt(g.x, g.y, tf); });
+              for (var fi = 0; fi < cs.length; fi++) {
+                var cA = cs[fi], cB = cs[(fi + 1) % cs.length];
+                items.push({ type: 'seg', x0: cA.x, y0: cA.y, x1: cB.x, y1: cB.y, layer: layerName, aci: aci, trueCol: trueCol, ltype: ltype });
+                expandBounds(cA.x, cA.y);
+              }
+            }
+          } else if (t === 'TEXT' || t === 'MTEXT' || t === 'ATTRIB' || t === 'ATTDEF') {
+            var clean = cleanCadText(ent.text || ent.contents || '');
+            if (clean) {
+              var tpRaw = getXY(ent.insertionPoint || ent.startPoint || ent.position || ent.endPoint);
+              var tpT = tfPt(tpRaw.x, tpRaw.y, tf);
+              var hT = Math.max(0.5, Number(ent.textHeight || ent.height || 3.0) * Math.abs(tf.sy));
+              var rotValT = Number(ent.rotation || 0);
+              var rotT = ((Math.abs(rotValT) > Math.PI * 2 + 0.01) ? (rotValT * Math.PI / 180) : rotValT) + tf.ang;
+              items.push({ type: 'text', x: tpT.x, y: tpT.y, h: hT, rot: rotT, align: 'left', text: clean, layer: layerName, aci: aci, trueCol: trueCol });
+              expandBounds(tpT.x, tpT.y);
+            }
+          }
+        }
+
+        var rootEnts = (db && Array.isArray(db.entities)) ? db.entities : [];
+        var idTf = { bx: 0, by: 0, sx: 1, sy: 1, ang: 0, cos: 1, sin: 0, tx: 0, ty: 0 };
+        for (var r = 0; r < rootEnts.length; r++) emitDwgEntity(rootEnts[r], idTf, 0, null, null);
+        return { layers: layers, items: items, snapPts: snapPts, circles: circles, bounds: { minX: minX, maxX: maxX, minY: minY, maxY: maxY } };
+      }
+
+      // DXF 직접 파서 (UTF-8 / EUC-KR 자동 판별)
+      function decodeDxfBytes(arrayBuffer) {
+        var bytes = new Uint8Array(arrayBuffer);
+        try { return new TextDecoder('utf-8', { fatal: true }).decode(bytes); }
+        catch (e) { try { return new TextDecoder('euc-kr').decode(bytes); } catch (e2) { return new TextDecoder('utf-8').decode(bytes); } }
+      }
+      function parseDxf(text) {
+        var rawLines = text.replace(/\r\n/g, '\n').replace(/\r/g, '\n').split('\n'), pairs = [];
+        for (var i = 0; i + 1 < rawLines.length; i += 2) {
+          var code = parseInt(rawLines[i].trim(), 10);
+          if (!isNaN(code)) pairs.push({ code: code, val: rawLines[i + 1].trim() });
+        }
+        var layerDefs = {}, blocks = {}, rootEntities = [], section = '', idx = 0;
+        function readEntity(startIdx) {
+          var type = pairs[startIdx].val.toUpperCase();
+          var ent = { type: type, layer: '0', pts: [], ctrl: [], fit: [], knots: [], extraText: '' }, curV = null, k = startIdx + 1;
+          while (k < pairs.length && pairs[k].code !== 0) {
+            var c = pairs[k].code, v = pairs[k].val, f = parseFloat(v);
+            if (type === 'LWPOLYLINE') {
+              if (c === 10) { curV = { x: f, y: 0, bulge: 0 }; ent.pts.push(curV); }
+              else if (c === 20 && curV) curV.y = f; else if (c === 42 && curV) curV.bulge = f;
+              else if (c === 70) ent.flags = parseInt(v, 10); else if (c === 8) ent.layer = v;
+              else if (c === 62) ent.color = parseInt(v, 10); else if (c === 6) ent.ltype = v.toUpperCase();
+            } else if (type === 'SPLINE') {
+              if (c === 10) ent.ctrl.push({ x: f, y: 0 }); else if (c === 20 && ent.ctrl.length) ent.ctrl[ent.ctrl.length - 1].y = f;
+              else if (c === 11) ent.fit.push({ x: f, y: 0 }); else if (c === 21 && ent.fit.length) ent.fit[ent.fit.length - 1].y = f;
+              else if (c === 40) ent.knots.push(f); else if (c === 71) ent.degree = parseInt(v, 10);
+              else if (c === 8) ent.layer = v; else if (c === 62) ent.color = parseInt(v, 10); else if (c === 6) ent.ltype = v.toUpperCase();
+            } else {
+              if (c === 8) ent.layer = v; else if (c === 62) ent.color = parseInt(v, 10); else if (c === 6) ent.ltype = v.toUpperCase();
+              else if (c === 2) ent.name = v; else if (c === 1) ent.text = v; else if (c === 3) ent.extraText += v;
+              else if (c === 10) ent.x = f; else if (c === 20) ent.y = f; else if (c === 11) ent.x1 = f; else if (c === 21) ent.y1 = f;
+              else if (c === 12) ent.x2 = f; else if (c === 22) ent.y2 = f; else if (c === 13) ent.x3 = f; else if (c === 23) ent.y3 = f;
+              else if (c === 40) ent.r = f; else if (c === 41) ent.p1 = f; else if (c === 42) ent.p2 = f;
+              else if (c === 50) ent.a0 = f; else if (c === 51) ent.a1 = f;
+              else if (c === 70) ent.flags = parseInt(v, 10); else if (c === 71) ent.attach = parseInt(v, 10);
+              else if (c === 72) ent.halign = parseInt(v, 10); else if (c === 73) ent.valign = parseInt(v, 10);
+            }
+            k++;
+          }
+          if (type === 'POLYLINE') {
+            while (k < pairs.length) {
+              if (pairs[k].code === 0) {
+                var sub = pairs[k].val.toUpperCase();
+                if (sub === 'VERTEX') {
+                  var vx = 0, vy = 0, vb = 0; k++;
+                  while (k < pairs.length && pairs[k].code !== 0) {
+                    if (pairs[k].code === 10) vx = parseFloat(pairs[k].val);
+                    else if (pairs[k].code === 20) vy = parseFloat(pairs[k].val);
+                    else if (pairs[k].code === 42) vb = parseFloat(pairs[k].val);
+                    k++;
+                  }
+                  ent.pts.push({ x: vx, y: vy, bulge: vb }); continue;
+                } else if (sub === 'SEQEND') { k++; while (k < pairs.length && pairs[k].code !== 0) k++; break; }
+                else break;
+              }
+              k++;
+            }
+          }
+          return { ent: ent, nextIdx: k };
+        }
+
+        while (idx < pairs.length) {
+          var p = pairs[idx];
+          if (p.code === 0 && p.val.toUpperCase() === 'SECTION') {
+            if (idx + 1 < pairs.length && pairs[idx + 1].code === 2) { section = pairs[idx + 1].val.toUpperCase(); idx += 2; continue; }
+          } else if (p.code === 0 && p.val.toUpperCase() === 'ENDSEC') { section = ''; idx++; continue; }
+          if (section === 'TABLES' && p.code === 0 && p.val.toUpperCase() === 'LAYER') {
+            var lname = '', lcol = 7, lltype = 'CONTINUOUS', lflags = 0; idx++;
+            while (idx < pairs.length && pairs[idx].code !== 0) {
+              if (pairs[idx].code === 2) lname = pairs[idx].val; else if (pairs[idx].code === 62) lcol = parseInt(pairs[idx].val, 10);
+              else if (pairs[idx].code === 6) lltype = pairs[idx].val.toUpperCase(); else if (pairs[idx].code === 70) lflags = parseInt(pairs[idx].val, 10);
+              idx++;
+            }
+            if (lname) layerDefs[lname] = { aci: Math.abs(lcol), ltype: lltype, off: (lcol < 0) || ((lflags & 1) === 1) };
+            continue;
+          }
+          if (section === 'BLOCKS' && p.code === 0 && p.val.toUpperCase() === 'BLOCK') {
+            var bname = '', bx = 0, by = 0; idx++;
+            while (idx < pairs.length && pairs[idx].code !== 0) {
+              if (pairs[idx].code === 2) bname = pairs[idx].val; else if (pairs[idx].code === 10) bx = parseFloat(pairs[idx].val);
+              else if (pairs[idx].code === 20) by = parseFloat(pairs[idx].val); idx++;
+            }
+            var bEnts = [];
+            while (idx < pairs.length) {
+              if (pairs[idx].code === 0 && pairs[idx].val.toUpperCase() === 'ENDBLK') { idx++; while (idx < pairs.length && pairs[idx].code !== 0) idx++; break; }
+              if (pairs[idx].code === 0) { var rB = readEntity(idx); bEnts.push(rB.ent); idx = rB.nextIdx; } else idx++;
+            }
+            if (bname) blocks[bname] = { x: bx, y: by, entities: bEnts };
+            continue;
+          }
+          if (section === 'ENTITIES' && p.code === 0) { var rE = readEntity(idx); rootEntities.push(rE.ent); idx = rE.nextIdx; continue; }
+          idx++;
+        }
+
+        var layers = {}, items = [], snapPts = [], circles = [], minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
+        function ensureLayer(name) {
+          var key = name || '0';
+          if (!layers[key]) { var def = layerDefs[key]; layers[key] = { name: key, aci: def ? def.aci : 7, ltype: def ? def.ltype : 'CONTINUOUS', visible: def ? !def.off : true, count: 0 }; }
+          return layers[key];
+        }
+        function expandBounds(x, y) { if (!isFinite(x) || !isFinite(y)) return; if (x < minX) minX = x; if (x > maxX) maxX = x; if (y < minY) minY = y; if (y > maxY) maxY = y; }
+        function addSnap(x, y, kind, layer) { if (snapPts.length < 30000 && isFinite(x) && isFinite(y)) snapPts.push({ x: x, y: y, kind: kind, layer: layer }); }
+        function tfPt(x, y, tf) { var lx = (x - tf.bx) * tf.sx, ly = (y - tf.by) * tf.sy; return { x: lx * tf.cos - ly * tf.sin + tf.tx, y: lx * tf.sin + ly * tf.cos + tf.ty }; }
+
+        function emit(ent, tf, depth, parentLayer, parentAci) {
+          if (depth > 8) return;
+          var t = ent.type, layerName = (ent.layer && ent.layer !== '0') ? ent.layer : (parentLayer || ent.layer || '0');
+          var lInfo = ensureLayer(layerName);
+          var aci = (ent.color && ent.color !== 256 && ent.color !== 0) ? ent.color : (ent.color === 0 && parentAci ? parentAci : lInfo.aci);
+          var ltype = classifyLtype(ent.ltype && ent.ltype !== 'BYLAYER' ? ent.ltype : lInfo.ltype);
+
+          if ((t === 'INSERT' || t === 'DIMENSION') && ent.name && blocks[ent.name]) {
+            var blk = blocks[ent.name], ang = ((ent.a0 || 0) * Math.PI) / 180;
+            var sx = (t === 'INSERT' && ent.p1 !== undefined && ent.p1 !== 0) ? ent.p1 : 1;
+            var sy = (t === 'INSERT' && ent.p2 !== undefined && ent.p2 !== 0) ? ent.p2 : 1;
+            var origin = (t === 'DIMENSION') ? tfPt(0, 0, tf) : tfPt(ent.x || 0, ent.y || 0, tf);
+            var nextAng = tf.ang + (t === 'INSERT' ? ang : 0);
+            var childTf = { bx: blk.x || 0, by: blk.y || 0, sx: tf.sx * sx, sy: tf.sy * sy, ang: nextAng, cos: Math.cos(nextAng), sin: Math.sin(nextAng), tx: origin.x, ty: origin.y };
+            for (var bi = 0; bi < blk.entities.length; bi++) emit(blk.entities[bi], childTf, depth + 1, layerName, aci);
+            return;
+          }
+          lInfo.count++;
+          if (t === 'LINE') {
+            var a = tfPt(ent.x || 0, ent.y || 0, tf), b = tfPt(ent.x1 || 0, ent.y1 || 0, tf);
+            items.push({ type: 'seg', x0: a.x, y0: a.y, x1: b.x, y1: b.y, layer: layerName, aci: aci, ltype: ltype });
+            expandBounds(a.x, a.y); expandBounds(b.x, b.y);
+            addSnap(a.x, a.y, '끝점', layerName); addSnap(b.x, b.y, '끝점', layerName); addSnap((a.x + b.x) * 0.5, (a.y + b.y) * 0.5, '중점', layerName);
+          } else if (t === 'LWPOLYLINE' || t === 'POLYLINE') {
+            var pts = ent.pts; if (!pts || pts.length < 2) return;
+            var closed = ((ent.flags || 0) & 1) === 1, cnt = closed ? pts.length : pts.length - 1;
+            for (var pi = 0; pi < cnt; pi++) {
+              var p0 = pts[pi], p1 = pts[(pi + 1) % pts.length], arc = bulgeToArcData(p0, p1, p0.bulge || 0);
+              if (arc && Math.abs(Math.abs(tf.sx) - Math.abs(tf.sy)) < 1e-4) {
+                var c = tfPt(arc.cx, arc.cy, tf), r = arc.r * Math.abs(tf.sx), s0 = tfPt(p0.x, p0.y, tf), s1 = tfPt(p1.x, p1.y, tf);
+                var a0 = Math.atan2(s0.y - c.y, s0.x - c.x), a1 = Math.atan2(s1.y - c.y, s1.x - c.x);
+                items.push({ type: 'arc', cx: c.x, cy: c.y, r: r, a0: a0, a1: a1, ccw: ((tf.sx * tf.sy) < 0) ? !arc.ccw : arc.ccw, layer: layerName, aci: aci, ltype: ltype });
+                circles.push({ cx: c.x, cy: c.y, r: r, layer: layerName, isArc: true });
+                expandBounds(s0.x, s0.y); expandBounds(s1.x, s1.y);
+                addSnap(s0.x, s0.y, '끝점', layerName); addSnap(s1.x, s1.y, '끝점', layerName); addSnap(c.x, c.y, '중심', layerName);
+              } else {
+                var q0 = tfPt(p0.x, p0.y, tf), q1 = tfPt(p1.x, p1.y, tf);
+                items.push({ type: 'seg', x0: q0.x, y0: q0.y, x1: q1.x, y1: q1.y, layer: layerName, aci: aci, ltype: ltype });
+                expandBounds(q0.x, q0.y); expandBounds(q1.x, q1.y);
+                addSnap(q0.x, q0.y, '끝점', layerName); addSnap(q1.x, q1.y, '끝점', layerName); addSnap((q0.x + q1.x) * 0.5, (q0.y + q1.y) * 0.5, '중점', layerName);
+              }
+            }
+          } else if (t === 'CIRCLE') {
+            var rC = (ent.r || 0) * Math.abs(tf.sx); if (rC <= 0) return;
+            var cc = tfPt(ent.x || 0, ent.y || 0, tf);
+            items.push({ type: 'circle', cx: cc.x, cy: cc.y, r: rC, layer: layerName, aci: aci, ltype: ltype });
+            circles.push({ cx: cc.x, cy: cc.y, r: rC, layer: layerName, isArc: false });
+            expandBounds(cc.x - rC, cc.y - rC); expandBounds(cc.x + rC, cc.y + rC);
+            addSnap(cc.x, cc.y, '중심', layerName); addSnap(cc.x + rC, cc.y, '사분점', layerName); addSnap(cc.x - rC, cc.y, '사분점', layerName);
+            addSnap(cc.x, cc.y + rC, '사분점', layerName); addSnap(cc.x, cc.y - rC, '사분점', layerName);
+          } else if (t === 'ARC') {
+            var rA = (ent.r || 0) * Math.abs(tf.sx); if (rA <= 0) return;
+            var ac = tfPt(ent.x || 0, ent.y || 0, tf), sa = ((ent.a0 || 0) * Math.PI) / 180, ea = ((ent.a1 || 0) * Math.PI) / 180;
+            var sp0 = tfPt((ent.x || 0) + (ent.r || 0) * Math.cos(sa), (ent.y || 0) + (ent.r || 0) * Math.sin(sa), tf);
+            var sp1 = tfPt((ent.x || 0) + (ent.r || 0) * Math.cos(ea), (ent.y || 0) + (ent.r || 0) * Math.sin(ea), tf);
+            var a0w = Math.atan2(sp0.y - ac.y, sp0.x - ac.x), a1w = Math.atan2(sp1.y - ac.y, sp1.x - ac.x);
+            items.push({ type: 'arc', cx: ac.x, cy: ac.y, r: rA, a0: a0w, a1: a1w, ccw: (tf.sx * tf.sy) >= 0, layer: layerName, aci: aci, ltype: ltype });
+            circles.push({ cx: ac.x, cy: ac.y, r: rA, layer: layerName, isArc: true });
+            expandBounds(sp0.x, sp0.y); expandBounds(sp1.x, sp1.y);
+            addSnap(ac.x, ac.y, '중심', layerName); addSnap(sp0.x, sp0.y, '끝점', layerName); addSnap(sp1.x, sp1.y, '끝점', layerName);
+          } else if (t === 'ELLIPSE') {
+            var ecx = ent.x || 0, ecy = ent.y || 0, mx = ent.x1 || 1, my = ent.y1 || 0, ratio = ent.r || 1;
+            var u0 = ent.p1 !== undefined ? ent.p1 : 0, u1 = ent.p2 !== undefined ? ent.p2 : Math.PI * 2;
+            var sweep = u1 - u0; if (sweep <= 1e-6) sweep += Math.PI * 2;
+            var minorX = -my * ratio, minorY = mx * ratio, prev = null;
+            for (var ei = 0; ei <= 48; ei++) {
+              var u = u0 + (sweep * ei) / 48, ep = tfPt(ecx + mx * Math.cos(u) + minorX * Math.sin(u), ecy + my * Math.cos(u) + minorY * Math.sin(u), tf);
+              expandBounds(ep.x, ep.y);
+              if (prev) items.push({ type: 'seg', x0: prev.x, y0: prev.y, x1: ep.x, y1: ep.y, layer: layerName, aci: aci, ltype: ltype });
+              prev = ep;
+            }
+          } else if (t === 'SPLINE') {
+            var ptsS = (ent.ctrl && ent.ctrl.length >= 2) ? evalBSpline(ent.ctrl, ent.knots, ent.degree || 3, ent.ctrl.length * 8) : ent.fit;
+            if (ptsS && ptsS.length >= 2) {
+              var prevS = null;
+              for (var si = 0; si < ptsS.length; si++) {
+                var tp = tfPt(ptsS[si].x, ptsS[si].y, tf); expandBounds(tp.x, tp.y);
+                if (prevS) items.push({ type: 'seg', x0: prevS.x, y0: prevS.y, x1: tp.x, y1: tp.y, layer: layerName, aci: aci, ltype: ltype });
+                prevS = tp;
+              }
+            }
+          } else if (t === 'TEXT' || t === 'MTEXT') {
+            var clean = cleanCadText((ent.extraText || '') + (ent.text || ''));
+            if (clean) {
+              var useAlignPt = (t === 'TEXT' && ((ent.halign || 0) !== 0 || (ent.valign || 0) !== 0) && ent.x1 !== undefined && ent.y1 !== undefined);
+              var tpT = tfPt(useAlignPt ? ent.x1 : (ent.x || 0), useAlignPt ? ent.y1 : (ent.y || 0), tf);
+              var align = 'left';
+              if (t === 'TEXT') { if (ent.halign === 1 || ent.halign === 4) align = 'center'; else if (ent.halign === 2) align = 'right'; }
+              else if (t === 'MTEXT') { if (ent.attach === 2 || ent.attach === 5 || ent.attach === 8) align = 'center'; else if (ent.attach === 3 || ent.attach === 6 || ent.attach === 9) align = 'right'; }
+              items.push({ type: 'text', x: tpT.x, y: tpT.y, h: Math.max(0.5, (ent.r || 3.0) * Math.abs(tf.sy)), rot: (((ent.a0 || 0) * Math.PI) / 180) + tf.ang, align: align, text: clean, layer: layerName, aci: aci });
+              expandBounds(tpT.x, tpT.y);
+            }
+          }
+        }
+        var idTf = { bx: 0, by: 0, sx: 1, sy: 1, ang: 0, cos: 1, sin: 0, tx: 0, ty: 0 };
+        for (var r = 0; r < rootEntities.length; r++) emit(rootEntities[r], idTf, 0, null, null);
+        if (items.length === 0) throw new Error('DXF 파일에서 도면 요소를 찾지 못했습니다.');
+        return { layers: layers, items: items, snapPts: snapPts, circles: circles, bounds: { minX: minX, maxX: maxX, minY: minY, maxY: maxY } };
+      }
+
+      function applyVectorDoc(parsed, statusLabel) {
+        doc.mode = 'vector'; doc.layers = parsed.layers; doc.items = parsed.items;
+        doc.snapPts = parsed.snapPts; doc.circles = parsed.circles; doc.bounds = parsed.bounds; doc.svgImg = null;
+        var dx = parsed.bounds.maxX - parsed.bounds.minX, dy = parsed.bounds.maxY - parsed.bounds.minY;
+        badgeSize.innerHTML = '크기: <strong>' + dx.toFixed(2) + ' × ' + dy.toFixed(2) + ' mm</strong>';
+        setStatus(statusLabel + ' (' + parsed.items.length.toLocaleString() + '요소)', 'ok');
+        rebuildLayerUI(); fitToScreen();
+      }
+      function applySvgFallback(svgString, statusLabel) {
+        return new Promise(function (resolve, reject) {
+          var url = URL.createObjectURL(new Blob([svgString], { type: 'image/svg+xml;charset=utf-8' }));
+          var img = new Image();
+          img.onload = function () {
+            doc.mode = 'svg'; doc.layers = {}; doc.items = []; doc.snapPts = []; doc.circles = []; doc.svgImg = img;
+            badgeSize.innerHTML = '벡터: <strong>' + img.width + ' × ' + img.height + '</strong>';
+            setStatus(statusLabel, 'ok'); rebuildLayerUI(); fitToScreen(); resolve();
+          };
+          img.onerror = function () { reject(new Error('SVG 렌더링 실패')); };
+          img.src = url;
+        });
+      }
+
+      async function processBuffer(buf, fileName) {
+        var name = fileName || 'drawing.dwg';
+        var ext = (name.split('.').pop() || '').toLowerCase();
+        fileNameEl.textContent = name;
+        clearMeasurements();
+        setLoading(true, name + ' 여는 중...');
+
+        try {
+          if (ext === 'dwg') {
+            var ctxObj = await ensureLibreDwg();
+            var libredwg = ctxObj.api, Dwg_File_Type = ctxObj.Dwg_File_Type;
+            setLoading(true, name + ' 해독 중 (WASM)...');
+            var dwgPtr = null;
+            try {
+              dwgPtr = libredwg.dwg_read_data(new Uint8Array(buf), Dwg_File_Type.DWG);
+              if (!dwgPtr) throw new Error('DWG 파일을 해독하지 못했습니다.');
+              var db = (typeof libredwg.convertEx === 'function')
+                ? (function (r) { return (r && r.database) ? r.database : r; })(libredwg.convertEx(dwgPtr))
+                : libredwg.convert(dwgPtr);
+              var parsed = convertLibreDwgDb(db);
+              if (parsed.items.length > 0 && isFinite(parsed.bounds.minX)) {
+                applyVectorDoc(parsed, 'DWG 완료');
+              } else if (typeof libredwg.dwg_to_svg === 'function' && db) {
+                var svgStr = libredwg.dwg_to_svg(db);
+                if (svgStr && svgStr.indexOf('<svg') !== -1) await applySvgFallback(svgStr, 'DWG SVG 완료');
+                else throw new Error('DWG 내부에서 2D 요소를 찾지 못했습니다.');
+              } else {
+                throw new Error('DWG 내부에서 2D 요소를 찾지 못했습니다.');
+              }
+            } finally {
+              if (dwgPtr && typeof libredwg.dwg_free === 'function') { try { libredwg.dwg_free(dwgPtr); } catch (e) {} }
+            }
+          } else {
+            applyVectorDoc(parseDxf(decodeDxfBytes(buf)), 'DXF 완료');
+          }
+        } catch (err) {
+          console.error(err);
+          setStatus('열기 실패', 'err');
+          alert('2D 도면 오류: ' + (err && err.message ? err.message : err));
+        } finally {
+          setLoading(false);
+        }
+      }
+
+      // Kotlin MainActivity가 호출하는 진입점
+      window.loadCadFromUrl = async function (url, fileName) {
+        try {
+          fileNameEl.textContent = fileName || '도면';
+          setLoading(true, (fileName || '도면') + ' 읽는 중...');
+          var resp = await fetch(url);
+          if (!resp.ok) throw new Error('파일 스트림 로드 실패 (' + resp.status + ')');
+          var buf = await resp.arrayBuffer();
+          await processBuffer(buf, fileName);
+        } catch (err) {
+          setLoading(false);
+          setStatus('로드 실패', 'err');
+          alert('도면 로드 실패: ' + (err && err.message ? err.message : err));
+        }
+      };
+
+      function fitToScreen() {
+        if (doc.mode === 'svg' && doc.svgImg) {
+          cam.x = 0; cam.y = 0;
+          cam.scale = Math.min((viewW - 36) / (doc.svgImg.width || 600), (viewH - 150) / (doc.svgImg.height || 400));
+          requestRender(); return;
+        }
+        var b = doc.bounds, w = Math.max(1, b.maxX - b.minX), h = Math.max(1, b.maxY - b.minY);
+        cam.x = (b.minX + b.maxX) * 0.5; cam.y = (b.minY + b.maxY) * 0.5;
+        cam.scale = Math.min((viewW - 40) / w, (viewH - 165) / h) * 0.92;
+        requestRender();
+      }
+
+      function rebuildLayerUI() {
+        layerListEl.innerHTML = '';
+        var names = Object.keys(doc.layers).sort();
+        if (names.length === 0) { layerListEl.innerHTML = '<div style="padding:12px;font-size:12px;color:#94a3b8;">레이어 없음</div>'; return; }
+        names.forEach(function (name) {
+          var l = doc.layers[name], row = document.createElement('div');
+          row.className = 'layer-item' + (l.visible ? '' : ' off');
+          row.innerHTML = '<span class="layer-swatch" style="background:' + resolveColor(l.aci) + '"></span><span class="layer-name">' + name + '</span><span class="layer-cnt">' + l.count + '</span><span>' + (l.visible ? '👁' : '🚫') + '</span>';
+          row.addEventListener('click', function () { l.visible = !l.visible; rebuildLayerUI(); requestRender(); });
+          layerListEl.appendChild(row);
+        });
+      }
+
+      function findNearestSnap(sx, sy) {
+        if (!snapEnabled || doc.mode !== 'vector') return null;
+        var best = null, bestDistPx = 26;
+        for (var i = 0; i < doc.snapPts.length; i++) {
+          var sp = doc.snapPts[i], l = doc.layers[sp.layer];
+          if (l && !l.visible) continue;
+          var sc = worldToScreen(sp.x, sp.y), d = Math.hypot(sc.x - sx, sc.y - sy);
+          if (d < bestDistPx) { bestDistPx = d; best = sp; }
+        }
+        return best;
+      }
+      function findNearestCircle(sx, sy) {
+        if (doc.mode !== 'vector') return null;
+        var w = screenToWorld(sx, sy), best = null, bestPx = 28;
+        for (var i = 0; i < doc.circles.length; i++) {
+          var c = doc.circles[i], l = doc.layers[c.layer];
+          if (l && !l.visible) continue;
+          var distC = Math.hypot(w.x - c.cx, w.y - c.cy);
+          var score = Math.min(Math.abs(distC - c.r) * cam.scale, distC * cam.scale);
+          if (score < bestPx) { bestPx = score; best = c; }
+        }
+        return best;
+      }
+      function clearMeasurements() {
+        measurePts = []; inspectedCircle = null; hoverSnap = null;
+        if (activeTool === 'dist') toolBannerText.textContent = '첫 번째 점을 터치하세요 (끝점·중심 자동 스냅)';
+        else if (activeTool === 'circle') toolBannerText.textContent = '직경(Ø)을 확인할 원 또는 R코너 호를 터치하세요';
+        requestRender();
+      }
+      function handleToolTap(sx, sy) {
+        if (doc.mode !== 'vector') return;
+        if (activeTool === 'dist') {
+          var snap = findNearestSnap(sx, sy), pt = snap ? { x: snap.x, y: snap.y, kind: snap.kind } : screenToWorld(sx, sy);
+          hoverSnap = snap;
+          if (measurePts.length >= 2) measurePts = [];
+          measurePts.push(pt);
+          if (measurePts.length === 1) {
+            toolBannerText.innerHTML = (pt.kind ? '[' + pt.kind + '] ' : '') + 'P1(' + pt.x.toFixed(2) + ', ' + pt.y.toFixed(2) + ') → <strong>두 번째 점</strong> 터치';
+          } else {
+            var p0 = measurePts[0], p1 = measurePts[1], dx = p1.x - p0.x, dy = p1.y - p0.y;
+            toolBannerText.innerHTML = '거리 <strong>' + Math.hypot(dx, dy).toFixed(3) + ' mm</strong> · ΔX ' + Math.abs(dx).toFixed(2) + ' · ΔY ' + Math.abs(dy).toFixed(2);
+          }
+          requestRender();
+        } else if (activeTool === 'circle') {
+          var c = findNearestCircle(sx, sy); inspectedCircle = c;
+          if (c) toolBannerText.innerHTML = (c.isArc ? 'R코너' : '홀') + ' <strong>Ø' + (c.r * 2).toFixed(3) + '</strong> (R' + c.r.toFixed(3) + ') · X' + c.cx.toFixed(2) + ', Y' + c.cy.toFixed(2);
+          else toolBannerText.textContent = '근처에 원/호가 없습니다.';
+          requestRender();
+        }
+      }
+
+      var renderQueued = false;
+      function requestRender() { if (!renderQueued) { renderQueued = true; requestAnimationFrame(render); } }
+
+      function drawGrid(th) {
+        var tl = screenToWorld(0, 0), br = screenToWorld(viewW, viewH);
+        var minX = Math.min(tl.x, br.x), maxX = Math.max(tl.x, br.x), minY = Math.min(tl.y, br.y), maxY = Math.max(tl.y, br.y);
+        var rawStep = 64 / cam.scale, pow10 = Math.pow(10, Math.floor(Math.log10(rawStep)));
+        var step = (rawStep / pow10 > 5) ? pow10 * 10 : ((rawStep / pow10 > 2) ? pow10 * 5 : ((rawStep / pow10 > 1) ? pow10 * 2 : pow10));
+        ctx.lineWidth = 1; ctx.strokeStyle = th.grid; ctx.beginPath();
+        for (var x = Math.floor(minX / step) * step; x <= maxX; x += step) { var sx = (x - cam.x) * cam.scale + viewW * 0.5; ctx.moveTo(sx, 0); ctx.lineTo(sx, viewH); }
+        for (var y = Math.floor(minY / step) * step; y <= maxY; y += step) { var sy = viewH * 0.5 - (y - cam.y) * cam.scale; ctx.moveTo(0, sy); ctx.lineTo(viewW, sy); }
+        ctx.stroke();
+        var o = worldToScreen(0, 0);
+        ctx.strokeStyle = th.axisX; ctx.beginPath(); ctx.moveTo(0, o.y); ctx.lineTo(viewW, o.y); ctx.stroke();
+        ctx.strokeStyle = th.axisY; ctx.beginPath(); ctx.moveTo(o.x, 0); ctx.lineTo(o.x, viewH); ctx.stroke();
+      }
+
+      function render() {
+        renderQueued = false;
+        var th = THEMES[themeIdx];
+        ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+        ctx.fillStyle = th.bg; ctx.fillRect(0, 0, viewW, viewH);
+        if (showGrid) drawGrid(th);
+
+        if (doc.mode === 'svg' && doc.svgImg) {
+          var img = doc.svgImg, w = img.width * cam.scale, h = img.height * cam.scale;
+          ctx.drawImage(img, viewW * 0.5 - cam.x * cam.scale - w * 0.5, viewH * 0.5 + cam.y * cam.scale - h * 0.5, w, h);
+          return;
+        }
+        if (doc.mode !== 'vector') return;
+
+        ctx.lineCap = 'round'; ctx.lineJoin = 'round'; ctx.lineWidth = 1.35;
+        var dashMap = { solid: [], dash: [7, 4], center: [14, 4, 3, 4], dot: [2, 4] };
+        var curColor = '', curDash = 'solid'; ctx.setLineDash([]);
+
+        var items = doc.items;
+        for (var i = 0; i < items.length; i++) {
+          var it = items[i], l = doc.layers[it.layer];
+          if (l && !l.visible) continue;
+          if (it.type === 'text') {
+            if (!showTexts) continue;
+            var pxH = it.h * cam.scale; if (pxH < 4) continue;
+            var sp = worldToScreen(it.x, it.y);
+            if (sp.x < -300 || sp.x > viewW + 300 || sp.y < -150 || sp.y > viewH + 150) continue;
+            ctx.save(); ctx.translate(sp.x, sp.y); if (it.rot) ctx.rotate(-it.rot);
+            ctx.fillStyle = resolveColor(it.aci, it.trueCol);
+            ctx.font = Math.min(72, pxH).toFixed(1) + 'px sans-serif';
+            ctx.textAlign = it.align || 'left'; ctx.textBaseline = 'alphabetic';
+            var lines = it.text.split('\n');
+            for (var li = 0; li < lines.length; li++) ctx.fillText(lines[li], 0, li * pxH * 1.25);
+            ctx.restore(); continue;
+          }
+          var col = resolveColor(it.aci, it.trueCol);
+          if (col !== curColor) { ctx.strokeStyle = col; curColor = col; }
+          var dKey = it.ltype || 'solid';
+          if (dKey !== curDash) { ctx.setLineDash(dashMap[dKey] || []); curDash = dKey; }
+
+          if (it.type === 'seg') {
+            var p0 = worldToScreen(it.x0, it.y0), p1 = worldToScreen(it.x1, it.y1);
+            if ((p0.x < -20 && p1.x < -20) || (p0.x > viewW + 20 && p1.x > viewW + 20) || (p0.y < -20 && p1.y < -20) || (p0.y > viewH + 20 && p1.y > viewH + 20)) continue;
+            ctx.beginPath(); ctx.moveTo(p0.x, p0.y); ctx.lineTo(p1.x, p1.y); ctx.stroke();
+          } else if (it.type === 'circle') {
+            var c = worldToScreen(it.cx, it.cy), rPx = it.r * cam.scale;
+            if (c.x + rPx < -20 || c.x - rPx > viewW + 20 || c.y + rPx < -20 || c.y - rPx > viewH + 20) continue;
+            ctx.beginPath(); ctx.arc(c.x, c.y, Math.max(0.5, rPx), 0, Math.PI * 2); ctx.stroke();
+          } else if (it.type === 'arc') {
+            var ca = worldToScreen(it.cx, it.cy), raPx = it.r * cam.scale;
+            if (ca.x + raPx < -20 || ca.x - raPx > viewW + 20 || ca.y + raPx < -20 || ca.y - raPx > viewH + 20) continue;
+            ctx.beginPath(); ctx.arc(ca.x, ca.y, Math.max(0.5, raPx), -it.a0, -it.a1, !!it.ccw); ctx.stroke();
+          }
+        }
+        ctx.setLineDash([]);
+
+        if (inspectedCircle) {
+          var ic = worldToScreen(inspectedCircle.cx, inspectedCircle.cy), ir = inspectedCircle.r * cam.scale;
+          ctx.strokeStyle = '#fbbf24'; ctx.lineWidth = 2.6;
+          ctx.beginPath(); ctx.arc(ic.x, ic.y, Math.max(2, ir), 0, Math.PI * 2); ctx.stroke();
+          ctx.strokeStyle = '#34d399'; ctx.lineWidth = 1.5;
+          ctx.beginPath(); ctx.moveTo(ic.x - 10, ic.y); ctx.lineTo(ic.x + 10, ic.y); ctx.moveTo(ic.x, ic.y - 10); ctx.lineTo(ic.x, ic.y + 10); ctx.stroke();
+        }
+        if (measurePts.length > 0) {
+          for (var m = 0; m < measurePts.length; m++) {
+            var mp = worldToScreen(measurePts[m].x, measurePts[m].y);
+            ctx.fillStyle = '#34d399'; ctx.beginPath(); ctx.arc(mp.x, mp.y, 5.5, 0, Math.PI * 2); ctx.fill();
+          }
+          if (measurePts.length === 2) {
+            var s0 = worldToScreen(measurePts[0].x, measurePts[0].y), s1 = worldToScreen(measurePts[1].x, measurePts[1].y);
+            ctx.strokeStyle = '#34d399'; ctx.lineWidth = 2.4;
+            ctx.beginPath(); ctx.moveTo(s0.x, s0.y); ctx.lineTo(s1.x, s1.y); ctx.stroke();
+          }
+        }
+      }
+
+      var activePointers = new Map();
+      var gesture = { mode: 'none', startX: 0, startY: 0, lastX: 0, lastY: 0, moved: false, pinchDist: 0, pinchWorld: null };
+      function getPinchState() {
+        var arr = Array.from(activePointers.values()), p0 = arr[0], p1 = arr[1];
+        return { mx: (p0.x + p1.x) * 0.5, my: (p0.y + p1.y) * 0.5, dist: Math.hypot(p1.x - p0.x, p1.y - p0.y) };
+      }
+      canvas.addEventListener('pointerdown', function (e) {
+        canvas.setPointerCapture(e.pointerId); activePointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+        if (activePointers.size === 1) { gesture.mode = 'pan'; gesture.startX = gesture.lastX = e.clientX; gesture.startY = gesture.lastY = e.clientY; gesture.moved = false; }
+        else if (activePointers.size === 2) { var ps = getPinchState(); gesture.mode = 'pinch'; gesture.moved = true; gesture.pinchDist = Math.max(10, ps.dist); gesture.pinchWorld = screenToWorld(ps.mx, ps.my); }
+      });
+      canvas.addEventListener('pointermove', function (e) {
+        var wp = screenToWorld(e.clientX, e.clientY);
+        badgeCoord.innerHTML = '좌표: <strong>X ' + wp.x.toFixed(2) + ', Y ' + wp.y.toFixed(2) + '</strong>';
+        if (!activePointers.has(e.pointerId)) return;
+        activePointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+        if (activePointers.size === 1 && gesture.mode === 'pan') {
+          var dx = e.clientX - gesture.lastX, dy = e.clientY - gesture.lastY;
+          if (Math.hypot(e.clientX - gesture.startX, e.clientY - gesture.startY) > 7) gesture.moved = true;
+          if (gesture.moved) { cam.x -= dx / cam.scale; cam.y += dy / cam.scale; gesture.lastX = e.clientX; gesture.lastY = e.clientY; requestRender(); }
+        } else if (activePointers.size >= 2 && gesture.mode === 'pinch') {
+          var ps = getPinchState();
+          cam.scale = Math.max(0.005, Math.min(5000, cam.scale * (ps.dist / gesture.pinchDist)));
+          cam.x = gesture.pinchWorld.x - (ps.mx - viewW * 0.5) / cam.scale;
+          cam.y = gesture.pinchWorld.y + (ps.my - viewH * 0.5) / cam.scale;
+          gesture.pinchDist = Math.max(10, ps.dist); requestRender();
+        }
+      });
+      function onPointerUp(e) {
+        var wasTap = (activePointers.size === 1 && gesture.mode === 'pan' && !gesture.moved);
+        activePointers.delete(e.pointerId);
+        if (activePointers.size === 0) gesture.mode = 'none';
+        else if (activePointers.size === 1) { var rem = Array.from(activePointers.values())[0]; gesture.mode = 'pan'; gesture.lastX = rem.x; gesture.lastY = rem.y; gesture.moved = true; }
+        if (wasTap) {
+          if (activeTool === 'dist' || activeTool === 'circle') handleToolTap(e.clientX, e.clientY);
+          else { var now = Date.now(); if (now - lastTapTime < 300) { fitToScreen(); lastTapTime = 0; } else lastTapTime = now; }
+        }
+      }
+      canvas.addEventListener('pointerup', onPointerUp);
+      canvas.addEventListener('pointercancel', onPointerUp);
+
+      document.getElementById('btn-open').addEventListener('click', function () {
+        if (window.AndroidBridge && window.AndroidBridge.openFilePicker) window.AndroidBridge.openFilePicker();
+      });
+      document.getElementById('btn-layers').addEventListener('click', function () { layerDrawer.classList.toggle('open'); });
+      document.getElementById('btn-layer-close').addEventListener('click', function () { layerDrawer.classList.remove('open'); });
+      document.getElementById('btn-layer-all-on').addEventListener('click', function () { Object.keys(doc.layers).forEach(function (k) { doc.layers[k].visible = true; }); rebuildLayerUI(); requestRender(); });
+      document.getElementById('btn-layer-all-off').addEventListener('click', function () { Object.keys(doc.layers).forEach(function (k) { doc.layers[k].visible = false; }); rebuildLayerUI(); requestRender(); });
+      document.getElementById('btn-theme').addEventListener('click', function () { themeIdx = (themeIdx + 1) % THEMES.length; this.textContent = '배경:' + THEMES[themeIdx].name; rebuildLayerUI(); requestRender(); });
+      document.querySelectorAll('.tbtn[data-tool]').forEach(function (btn) {
+        btn.addEventListener('click', function () {
+          activeTool = btn.getAttribute('data-tool');
+          document.querySelectorAll('.tbtn[data-tool]').forEach(function (b) { b.classList.toggle('active', b === btn); });
+          toolBanner.classList.toggle('show', activeTool !== 'pan'); clearMeasurements();
+        });
+      });
+      document.getElementById('btn-tool-clear').addEventListener('click', clearMeasurements);
+      document.getElementById('btn-snap').addEventListener('click', function () { snapEnabled = !snapEnabled; this.classList.toggle('active', snapEnabled); this.textContent = snapEnabled ? '🧲 스냅ON' : '🧲 스냅OFF'; });
+      document.getElementById('btn-text-toggle').addEventListener('click', function () { showTexts = !showTexts; this.classList.toggle('active', showTexts); requestRender(); });
+      document.getElementById('btn-grid-toggle').addEventListener('click', function () { showGrid = !showGrid; this.classList.toggle('active', showGrid); requestRender(); });
+      document.getElementById('btn-fit').addEventListener('click', fitToScreen);
+
+      window.addEventListener('resize', resizeCanvas);
+      resizeCanvas();
+    })();
+  </script>
+</body>
+</html>

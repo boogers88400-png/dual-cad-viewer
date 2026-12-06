@@ -1,0 +1,395 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>3D CAD 엔진 (STEP · IGES · STL · OBJ · GLB)</title>
+  <style>
+    * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+    html, body {
+      margin: 0; padding: 0; width: 100%; height: 100%;
+      overflow: hidden; background: #0f172a; color: #f8fafc;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Noto Sans KR", sans-serif;
+      touch-action: none; user-select: none;
+    }
+    #viewport { position: absolute; inset: 0; width: 100%; height: 100%; }
+
+    .topbar {
+      position: fixed; top: 0; left: 0; right: 0; z-index: 30;
+      display: flex; align-items: center; gap: 6px; padding: 8px 10px;
+      background: rgba(15, 23, 42, 0.94);
+      border-bottom: 1px solid rgba(148, 163, 184, 0.25);
+    }
+    .engine-pill {
+      padding: 4px 8px; border-radius: 6px; font-size: 11px; font-weight: 800;
+      background: #0284c7; color: #fff; flex-shrink: 0;
+    }
+    .btn {
+      appearance: none; border: 1px solid rgba(148, 163, 184, 0.22);
+      border-radius: 9px; padding: 8px 11px; font-size: 12px; font-weight: 700;
+      color: #e2e8f0; background: #1e293b; cursor: pointer;
+      display: inline-flex; align-items: center; justify-content: center;
+      white-space: nowrap; flex-shrink: 0;
+    }
+    .btn.primary { background: #2563eb; color: #fff; border-color: transparent; }
+    .btn.active { background: #059669; color: #fff; border-color: #10b981; }
+    .btn:active { transform: scale(0.97); }
+    .file-title {
+      flex: 1; min-width: 0; font-size: 13px; font-weight: 600;
+      color: #e2e8f0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+    }
+
+    .hud-top {
+      position: fixed; top: 52px; left: 10px; right: 10px; z-index: 20;
+      display: flex; flex-wrap: wrap; gap: 5px; pointer-events: none;
+    }
+    .badge {
+      background: rgba(15, 23, 42, 0.88);
+      border: 1px solid rgba(148, 163, 184, 0.25);
+      border-radius: 999px; padding: 4px 10px; font-size: 11px; color: #cbd5e1;
+    }
+    .badge strong { color: #38bdf8; }
+    .badge.ok strong { color: #34d399; }
+    .badge.err strong { color: #f87171; }
+
+    .clip-panel {
+      position: fixed; bottom: 64px; left: 12px; right: 12px; z-index: 25;
+      display: none; align-items: center; gap: 10px;
+      padding: 9px 14px; border-radius: 14px;
+      background: rgba(15, 23, 42, 0.94); border: 1px solid rgba(148, 163, 184, 0.28);
+    }
+    .clip-panel.show { display: flex; }
+    .clip-panel label { font-size: 12px; font-weight: 700; color: #38bdf8; white-space: nowrap; }
+    .clip-panel input[type="range"] { flex: 1; accent-color: #38bdf8; height: 28px; }
+
+    .bottombar {
+      position: fixed; bottom: 10px; left: 10px; right: 10px; z-index: 25;
+      display: flex; justify-content: center; pointer-events: none;
+    }
+    .view-row {
+      pointer-events: auto; display: flex; gap: 5px; padding: 5px; border-radius: 13px;
+      background: rgba(15, 23, 42, 0.92); border: 1px solid rgba(148, 163, 184, 0.25);
+      max-width: 100%; overflow-x: auto;
+    }
+    .vbtn {
+      border: none; border-radius: 9px; padding: 8px 11px; font-size: 12px; font-weight: 700;
+      color: #e2e8f0; background: #1e293b; cursor: pointer; white-space: nowrap;
+    }
+    .vbtn:active, .vbtn.active { background: #2563eb; color: #fff; }
+
+    #loading {
+      position: fixed; inset: 0; z-index: 45;
+      display: none; flex-direction: column; align-items: center; justify-content: center;
+      background: rgba(15, 23, 42, 0.9); gap: 12px; padding: 20px; text-align: center;
+    }
+    .spinner {
+      width: 38px; height: 38px; border-radius: 50%;
+      border: 4px solid rgba(148, 163, 184, 0.25); border-top-color: #38bdf8;
+      animation: spin 0.8s linear infinite;
+    }
+    @keyframes spin { to { transform: rotate(360deg); } }
+    #loading-text { font-size: 13px; font-weight: 600; color: #e2e8f0; }
+  </style>
+
+  <!-- 오프라인 내장 3D 엔진 (GitHub Actions 빌드 시 자동 번들) -->
+  <script src="./libs/three/build/three.min.js"></script>
+  <script src="./libs/three/examples/js/controls/OrbitControls.js"></script>
+  <script src="./libs/three/examples/js/loaders/STLLoader.js"></script>
+  <script src="./libs/three/examples/js/loaders/OBJLoader.js"></script>
+  <script src="./libs/three/examples/js/loaders/PLYLoader.js"></script>
+  <script src="./libs/three/examples/js/loaders/GLTFLoader.js"></script>
+  <script src="./libs/occt/occt-import-js.js"></script>
+</head>
+<body>
+  <div id="viewport"></div>
+
+  <div class="topbar">
+    <button type="button" class="btn primary" id="btn-open">📂 열기</button>
+    <span class="engine-pill">3D</span>
+    <div class="file-title" id="file-name">3D 모델 불러오는 중...</div>
+    <button type="button" class="btn" id="btn-clip">단면</button>
+    <button type="button" class="btn" id="btn-wire">와이어</button>
+    <button type="button" class="btn" id="btn-bg">배경</button>
+  </div>
+
+  <div class="hud-top">
+    <div class="badge ok" id="badge-status">상태: <strong>3D 엔진 대기</strong></div>
+    <div class="badge" id="badge-size">치수: <strong>-</strong></div>
+    <div class="badge" id="badge-tris">메쉬: <strong>-</strong></div>
+  </div>
+
+  <div class="clip-panel" id="clip-panel">
+    <label for="clip-slider">Z 단면</label>
+    <input type="range" id="clip-slider" min="0" max="100" value="100" />
+    <span id="clip-val" style="font-size:12px; color:#e2e8f0; min-width:38px; text-align:right;">100%</span>
+  </div>
+
+  <div id="loading">
+    <div class="spinner"></div>
+    <div id="loading-text">3D 형상 불러오는 중...</div>
+  </div>
+
+  <div class="bottombar">
+    <div class="view-row">
+      <button type="button" class="vbtn" data-view="iso">ISO</button>
+      <button type="button" class="vbtn" data-view="top">TOP</button>
+      <button type="button" class="vbtn" data-view="front">FRONT</button>
+      <button type="button" class="vbtn" data-view="right">SIDE</button>
+      <button type="button" class="vbtn" data-view="fit">맞춤</button>
+    </div>
+  </div>
+
+  <script>
+    (function () {
+      'use strict';
+
+      var fileNameEl = document.getElementById('file-name');
+      var badgeStatus = document.getElementById('badge-status');
+      var badgeSize = document.getElementById('badge-size');
+      var badgeTris = document.getElementById('badge-tris');
+      var loadingEl = document.getElementById('loading');
+      var loadingText = document.getElementById('loading-text');
+      var btnWire = document.getElementById('btn-wire');
+      var btnClip = document.getElementById('btn-clip');
+      var btnBg = document.getElementById('btn-bg');
+      var clipPanel = document.getElementById('clip-panel');
+      var clipSlider = document.getElementById('clip-slider');
+      var clipVal = document.getElementById('clip-val');
+
+      function setStatus(msg, isError) {
+        badgeStatus.className = 'badge ' + (isError ? 'err' : 'ok');
+        badgeStatus.innerHTML = '상태: <strong>' + msg + '</strong>';
+      }
+      function setLoading(show, msg) {
+        if (msg) loadingText.textContent = msg;
+        loadingEl.style.display = show ? 'flex' : 'none';
+      }
+
+      if (typeof window.THREE === 'undefined') {
+        setStatus('3D 엔진 누락', true);
+        return;
+      }
+
+      THREE.Object3D.DefaultUp.set(0, 0, 1);
+      var darkBg = true;
+      var scene = new THREE.Scene();
+      scene.background = new THREE.Color(0x0f172a);
+
+      var camera = new THREE.PerspectiveCamera(45, window.innerWidth / window.innerHeight, 0.1, 100000);
+      camera.up.set(0, 0, 1);
+      camera.position.set(120, -120, 100);
+
+      var renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
+      renderer.setSize(window.innerWidth, window.innerHeight);
+      renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+      renderer.localClippingEnabled = true;
+      document.getElementById('viewport').appendChild(renderer.domElement);
+
+      var controls = new THREE.OrbitControls(camera, renderer.domElement);
+      controls.enableDamping = true;
+      controls.dampingFactor = 0.08;
+      controls.screenSpacePanning = true;
+
+      scene.add(new THREE.HemisphereLight(0xf1f5f9, 0x1e293b, 1.15));
+      var keyLight = new THREE.DirectionalLight(0xffffff, 1.35);
+      keyLight.position.set(160, -180, 240);
+      scene.add(keyLight);
+      var fillLight = new THREE.DirectionalLight(0x93c5fd, 0.65);
+      fillLight.position.set(-160, 180, -120);
+      scene.add(fillLight);
+
+      var gridHelper = new THREE.GridHelper(200, 20, 0x334155, 0x1e293b);
+      gridHelper.rotation.x = Math.PI / 2;
+      scene.add(gridHelper);
+      scene.add(new THREE.AxesHelper(35));
+
+      var modelGroup = new THREE.Group();
+      scene.add(modelGroup);
+
+      var clipPlane = new THREE.Plane(new THREE.Vector3(0, 0, -1), 100000);
+      var clipEnabled = false, wireframeMode = false;
+      var modelBounds = { minZ: -10, maxZ: 10 };
+      var occtInstance = null;
+
+      function clearModel() {
+        while (modelGroup.children.length > 0) {
+          var child = modelGroup.children.pop();
+          child.traverse(function (obj) {
+            if (obj.geometry) obj.geometry.dispose();
+            if (obj.material) {
+              if (Array.isArray(obj.material)) obj.material.forEach(function (m) { m.dispose(); });
+              else obj.material.dispose();
+            }
+          });
+        }
+      }
+
+      function updateClipping() {
+        if (!clipEnabled) { clipPlane.constant = 100000; return; }
+        var ratio = Number(clipSlider.value) / 100;
+        clipVal.textContent = clipSlider.value + '%';
+        var span = Math.max(0.1, modelBounds.maxZ - modelBounds.minZ);
+        clipPlane.constant = modelBounds.minZ + span * ratio + 0.05;
+      }
+
+      function applyMaterialAndStats(root) {
+        var triCount = 0;
+        root.traverse(function (obj) {
+          if (obj.isMesh) {
+            if (!obj.geometry.attributes.normal) obj.geometry.computeVertexNormals();
+            var baseColor = (obj.material && obj.material.color) ? obj.material.color.clone() : new THREE.Color(0x60a5fa);
+            obj.material = new THREE.MeshStandardMaterial({
+              color: baseColor, metalness: 0.2, roughness: 0.42,
+              side: THREE.DoubleSide, wireframe: wireframeMode,
+              clippingPlanes: [clipPlane], clipShadows: true
+            });
+            var pos = obj.geometry.attributes.position;
+            if (pos) triCount += obj.geometry.index ? obj.geometry.index.count / 3 : pos.count / 3;
+          }
+        });
+        var box = new THREE.Box3().setFromObject(root), size = new THREE.Vector3();
+        box.getSize(size);
+        modelBounds.minZ = box.min.z; modelBounds.maxZ = box.max.z;
+        updateClipping();
+        badgeSize.innerHTML = '치수: <strong>' + size.x.toFixed(1) + ' × ' + size.y.toFixed(1) + ' × ' + size.z.toFixed(1) + ' mm</strong>';
+        badgeTris.innerHTML = '메쉬: <strong>' + Math.round(triCount).toLocaleString() + ' tris</strong>';
+        fitViewToObject(root, 'iso');
+      }
+
+      function fitViewToObject(obj, viewType) {
+        var box = new THREE.Box3().setFromObject(obj);
+        if (box.isEmpty()) return;
+        var center = new THREE.Vector3(), size = new THREE.Vector3();
+        box.getCenter(center); box.getSize(size);
+        var maxDim = Math.max(size.x, size.y, size.z, 10);
+        var dist = (maxDim / 2) / Math.tan((camera.fov * Math.PI) / 360) * 1.75;
+        var dirs = {
+          iso: new THREE.Vector3(1, -1, 0.85).normalize(),
+          top: new THREE.Vector3(0, -0.001, 1).normalize(),
+          front: new THREE.Vector3(0, -1, 0).normalize(),
+          right: new THREE.Vector3(1, 0, 0).normalize()
+        };
+        camera.position.copy(center).addScaledVector(dirs[viewType] || dirs.iso, dist);
+        camera.near = Math.max(0.05, maxDim / 500);
+        camera.far = Math.max(5000, maxDim * 50);
+        camera.updateProjectionMatrix();
+        controls.target.copy(center);
+        controls.update();
+      }
+
+      async function getOcct() {
+        if (occtInstance) return occtInstance;
+        if (typeof window.occtimportjs !== 'function') throw new Error('OpenCASCADE WASM 엔진을 찾을 수 없습니다.');
+        setLoading(true, 'OpenCASCADE 3D 엔진 준비 중...');
+        occtInstance = await window.occtimportjs({
+          locateFile: function (file) { return './libs/occt/' + file; }
+        });
+        return occtInstance;
+      }
+
+      async function loadCadBuffer(arrayBuffer, ext) {
+        var occt = await getOcct();
+        setLoading(true, ext.toUpperCase() + ' 3D 솔리드 변환 중...');
+        var fileBuffer = new Uint8Array(arrayBuffer);
+        var result = (ext === 'iges' || ext === 'igs')
+          ? occt.ReadIgesFile(fileBuffer, null)
+          : ((ext === 'brep' || ext === 'brp') ? occt.ReadBrepFile(fileBuffer, null) : occt.ReadStepFile(fileBuffer, null));
+
+        if (!result || !result.meshes || result.meshes.length === 0) {
+          throw new Error('CAD 파일에서 3D 형상을 찾지 못했습니다.');
+        }
+        var group = new THREE.Group();
+        for (var i = 0; i < result.meshes.length; i++) {
+          var m = result.meshes[i], geo = new THREE.BufferGeometry();
+          geo.setAttribute('position', new THREE.Float32BufferAttribute(m.attributes.position.array, 3));
+          if (m.attributes.normal && m.attributes.normal.array.length > 0) {
+            geo.setAttribute('normal', new THREE.Float32BufferAttribute(m.attributes.normal.array, 3));
+          }
+          if (m.index && m.index.array.length > 0) geo.setIndex(Array.from(m.index.array));
+          var col = m.color ? new THREE.Color(m.color[0], m.color[1], m.color[2]) : new THREE.Color(0x60a5fa);
+          group.add(new THREE.Mesh(geo, new THREE.MeshStandardMaterial({ color: col })));
+        }
+        return group;
+      }
+
+      window.loadCadFromUrl = async function (url, fileName) {
+        var name = fileName || 'model.step';
+        var ext = (name.split('.').pop() || '').toLowerCase();
+        fileNameEl.textContent = name;
+        setLoading(true, name + ' 읽는 중...');
+        setStatus('로딩 중...', false);
+
+        try {
+          var resp = await fetch(url);
+          if (!resp.ok) throw new Error('파일 스트림 로드 실패 (' + resp.status + ')');
+          var buf = await resp.arrayBuffer();
+
+          clearModel();
+          var object3d = null;
+          if (['step', 'stp', 'iges', 'igs', 'brep', 'brp'].indexOf(ext) !== -1) {
+            object3d = await loadCadBuffer(buf, ext);
+          } else if (ext === 'stl') {
+            object3d = new THREE.Mesh(new THREE.STLLoader().parse(buf));
+          } else if (ext === 'obj') {
+            object3d = new THREE.OBJLoader().parse(new TextDecoder('utf-8').decode(buf));
+          } else if (ext === 'ply') {
+            object3d = new THREE.Mesh(new THREE.PLYLoader().parse(buf));
+          } else if (['glb', 'gltf'].indexOf(ext) !== -1) {
+            object3d = await new Promise(function (resolve, reject) {
+              new THREE.GLTFLoader().parse(buf, '', function (gltf) { resolve(gltf.scene); }, reject);
+            });
+          } else {
+            throw new Error('미지원 3D 확장자: .' + ext);
+          }
+
+          modelGroup.add(object3d);
+          applyMaterialAndStats(modelGroup);
+          setStatus('3D 완료', false);
+        } catch (err) {
+          console.error(err);
+          setStatus('열기 실패', true);
+          alert('3D 모델 오류: ' + (err && err.message ? err.message : err));
+        } finally {
+          setLoading(false);
+        }
+      };
+
+      document.getElementById('btn-open').addEventListener('click', function () {
+        if (window.AndroidBridge && window.AndroidBridge.openFilePicker) window.AndroidBridge.openFilePicker();
+      });
+      btnWire.addEventListener('click', function () {
+        wireframeMode = !wireframeMode;
+        btnWire.classList.toggle('active', wireframeMode);
+        modelGroup.traverse(function (obj) { if (obj.isMesh && obj.material) obj.material.wireframe = wireframeMode; });
+      });
+      btnClip.addEventListener('click', function () {
+        clipEnabled = !clipEnabled;
+        btnClip.classList.toggle('active', clipEnabled);
+        clipPanel.classList.toggle('show', clipEnabled);
+        updateClipping();
+      });
+      btnBg.addEventListener('click', function () {
+        darkBg = !darkBg;
+        scene.background = new THREE.Color(darkBg ? 0x0f172a : 0xf1f5f9);
+        btnBg.classList.toggle('active', !darkBg);
+      });
+      clipSlider.addEventListener('input', updateClipping);
+      document.querySelectorAll('.vbtn[data-view]').forEach(function (btn) {
+        btn.addEventListener('click', function () {
+          var v = btn.getAttribute('data-view');
+          fitViewToObject(modelGroup, v === 'fit' ? 'iso' : v);
+        });
+      });
+
+      window.addEventListener('resize', function () {
+        camera.aspect = window.innerWidth / window.innerHeight;
+        camera.updateProjectionMatrix();
+        renderer.setSize(window.innerWidth, window.innerHeight);
+      });
+
+      function animate() { requestAnimationFrame(animate); controls.update(); renderer.render(scene, camera); }
+      animate();
+    })();
+  </script>
+</body>
+</html>
