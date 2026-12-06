@@ -61,16 +61,12 @@ jobs:
 
               @android.webkit.JavascriptInterface
               fun beginPngSave() {
-                  synchronized(chunks) {
-                      chunks.setLength(0)
-                  }
+                  synchronized(chunks) { chunks.setLength(0) }
               }
 
               @android.webkit.JavascriptInterface
               fun appendPngChunk(chunk: String) {
-                  synchronized(chunks) {
-                      chunks.append(chunk)
-                  }
+                  synchronized(chunks) { chunks.append(chunk) }
               }
 
               @android.webkit.JavascriptInterface
@@ -170,8 +166,7 @@ jobs:
                       continue
                   m = re.search(r'(?<!["\'])\b([A-Za-z0-9_]+(?:\??\.[A-Za-z0-9_]+)*)(\??\.)loadUrl\(', line)
                   if m:
-                      recv = m.group(1)
-                      op = m.group(2)
+                      recv, op = m.group(1), m.group(2)
                       rep = f'{recv}{op}apply {{ addJavascriptInterface(CadNativeBridge(this@{cls_name}), "CadNativeBridge") }}{op}loadUrl('
                       line = line[:m.start()] + rep + line[m.end():]
                   else:
@@ -205,12 +200,12 @@ jobs:
         with:
           node-version: "20"
 
-      - name: Bundle Offline WASM, Line Weight, Zoom-Out Visibility, and 4K PNG
+      - name: Bundle Offline WASM and 3D Engines
         run: |
           mkdir -p /tmp/cad_deps && cd /tmp/cad_deps
           npm init -y
           npm install --no-save @mlightcad/libredwg-web@0.9.4 occt-import-js@0.0.22 three@0.147.0
-          ASSETS_DIR="${{ env.PROJ_DIR }}/app/src/main/assets"
+          ASSETS_DIR="$PROJ_DIR/app/src/main/assets"
           ASSETS_LIBS="$ASSETS_DIR/libs"
           mkdir -p "$ASSETS_DIR/wasm" "$ASSETS_LIBS/libredwg/dist" "$ASSETS_LIBS/libredwg/wasm" "$ASSETS_LIBS/occt" "$ASSETS_LIBS/three/build" "$ASSETS_LIBS/three/examples/js/controls" "$ASSETS_LIBS/three/examples/js/loaders"
           cp -r node_modules/@mlightcad/libredwg-web/dist/* "$ASSETS_LIBS/libredwg/dist/"
@@ -224,6 +219,8 @@ jobs:
           cp node_modules/three/examples/js/controls/OrbitControls.js "$ASSETS_LIBS/three/examples/js/controls/"
           cp node_modules/three/examples/js/loaders/STLLoader.js node_modules/three/examples/js/loaders/OBJLoader.js node_modules/three/examples/js/loaders/PLYLoader.js node_modules/three/examples/js/loaders/GLTFLoader.js "$ASSETS_LIBS/three/examples/js/loaders/"
 
+      - name: Patch HTML for Line Weight, Zoom Visibility, and 4K PNG
+        run: |
           python3 << 'PYEOF'
           import glob, os, re, subprocess, tempfile
 
@@ -284,10 +281,7 @@ jobs:
             window.__cadCurKind = 'main';
 
             window.__cadSetEnt = function(e) {
-              if (!e || typeof e !== 'object') {
-                window.__cadCurKind = 'main';
-                return;
-              }
+              if (!e || typeof e !== 'object') { window.__cadCurKind = 'main'; return; }
               var t = String(e.type || e.entityType || '').toUpperCase();
               var lyr = String(e.layer || e.layerName || '').toLowerCase();
               var blk = String(e.block || e.blockName || e.sourceBlock || e.parentBlock || e.name || '');
@@ -295,7 +289,7 @@ jobs:
               var lw = Number(e.lineWeight != null ? e.lineWeight : (e.lineweight != null ? e.lineweight : -99));
               var isDim = !!(
                 e.__isDim || e.isDim || e.fromDim || e.isDimension || e.inDimBlock ||
-                t === 'DIMENSION' || t === 'LEADER' || t === 'MLEADER' || t === 'HATCH' || t === 'TOLERANCE' || t === 'XLINE' || t === 'RAY' ||
+                t.indexOf('DIM') !== -1 || t.indexOf('LEADER') !== -1 || t === 'HATCH' || t === 'TOLERANCE' || t === 'XLINE' || t === 'RAY' ||
                 /^\*D/i.test(blk) ||
                 /(dim|치수|cen|center|중심|hid|hidden|숨은|hatch|해칭|해치|text|txt|문자|anno|주석|defpoints|leader|지시|tol|공차|thin|세선|보조|sym|기호|note|label)/i.test(lyr) ||
                 /(center|cen|dash|hid|dot|phantom|중심|숨은)/i.test(lt) ||
@@ -309,9 +303,7 @@ jobs:
               if (!s || s.length > 26) return false;
               if (/\b\d{4}[-./]\d{1,2}[-./]\d{1,2}\b/.test(s)) return false;
               if (/^\d+\.\s/.test(s)) return false;
-              if (/(재질|품명|도번|도면|축척|일자|작성|검토|승인|비고|주석|일반공차|열처리|표면처리|단위|지시|모서리|NOTE|TITLE|SCALE|DATE|MATERIAL|DWG|REV|SHEET|CHECK|APPROV|DRAWN|UNIT)/i.test(s)) {
-                return false;
-              }
+              if (/(재질|품명|도번|도면|축척|일자|작성|검토|승인|비고|주석|일반공차|열처리|표면처리|단위|지시|모서리|NOTE|TITLE|SCALE|DATE|MATERIAL|DWG|REV|SHEET|CHECK|APPROV|DRAWN|UNIT)/i.test(s)) return false;
               if (/[가-힣]{3,}/.test(s) && !/(관통|깊이|등분)/.test(s)) return false;
               if (/^[+-]?\d+(?:\.\d+)?(?:\s*(?:°|%|mm|±\s*\d+(?:\.\d+)?|\+\d+(?:\.\d+)?\s*\/\s*-\d+(?:\.\d+)?))?$/i.test(s)) return true;
               if (/[ØΦøφ±°□∠]/.test(s) && /\d/.test(s)) return true;
@@ -325,9 +317,7 @@ jobs:
               if (!val) return val;
               return String(val).replace(/(\d+(?:\.\d+)?)(px|pt|em|rem)/gi, function(_, n, u) {
                 var next = parseFloat(n) * s;
-                if (minUserPx > 0 && u.toLowerCase() === 'px' && next < minUserPx) {
-                  next = minUserPx;
-                }
+                if (minUserPx > 0 && u.toLowerCase() === 'px' && next < minUserPx) next = minUserPx;
                 return Math.max(0.1, next).toFixed(3) + u;
               });
             }
@@ -350,29 +340,19 @@ jobs:
                   var kind = isDashed ? 'dim' : (window.__cadCurKind || 'main');
                   var ratio = (kind === 'dim') ? (window.__cadDimLineScale || 0.40) : (window.__cadMainLineScale || 1.20);
                   var newLw = lw * ratio;
-
                   try {
                     var m = this.getTransform ? this.getTransform() : null;
                     var scaleX = m ? Math.hypot(m.a, m.b) : 1;
                     if (scaleX > 1e-6) {
                       var dpr = window.devicePixelRatio || 1;
                       var effPx = newLw * scaleX;
-                      var minPx = (kind === 'dim')
-                        ? Math.max(0.75, 0.34 * dpr)
-                        : Math.max(1.35, 0.90 * dpr);
-                      if (effPx < minPx) {
-                        newLw = minPx / scaleX;
-                      }
+                      var minPx = (kind === 'dim') ? Math.max(0.75, 0.34 * dpr) : Math.max(1.35, 0.90 * dpr);
+                      if (effPx < minPx) newLw = minPx / scaleX;
                     }
                   } catch (e) {}
-
                   if (Math.abs(newLw - lw) > 1e-6) {
                     this.lineWidth = newLw;
-                    try {
-                      return origStroke.apply(this, arguments);
-                    } finally {
-                      this.lineWidth = lw;
-                    }
+                    try { return origStroke.apply(this, arguments); } finally { this.lineWidth = lw; }
                   }
                   return origStroke.apply(this, arguments);
                 };
@@ -397,15 +377,10 @@ jobs:
                       minUserPx = (minCssPx * dpr) / scaleY;
                     }
                   } catch (e) {}
-
-                  if (!fontDesc || !fontDesc.get || !fontDesc.set) {
-                    return origFn.apply(this, arguments);
-                  }
+                  if (!fontDesc || !fontDesc.get || !fontDesc.set) return origFn.apply(this, arguments);
                   var rawFont = fontDesc.get.call(this);
                   var nextFont = scaleFontStr(rawFont, s, minUserPx);
-                  if (nextFont === rawFont) {
-                    return origFn.apply(this, arguments);
-                  }
+                  if (nextFont === rawFont) return origFn.apply(this, arguments);
                   try {
                     fontDesc.set.call(this, nextFont);
                     return origFn.apply(this, arguments);
@@ -434,36 +409,24 @@ jobs:
                 if ((el.closest && el.closest('#cad-tools-ctrl')) || el.tagName === 'CANVAS') continue;
                 var hasText = false;
                 for (var c = 0; c < el.childNodes.length; c++) {
-                  if (el.childNodes[c].nodeType === 3 && el.childNodes[c].nodeValue.trim().length > 0) {
-                    hasText = true;
-                    break;
-                  }
+                  if (el.childNodes[c].nodeType === 3 && el.childNodes[c].nodeValue.trim().length > 0) { hasText = true; break; }
                 }
                 if (!hasText && el.tagName !== 'INPUT' && el.tagName !== 'SELECT') continue;
                 if (!el.dataset.cadOrigFs) {
                   var cs = parseFloat(window.getComputedStyle(el).fontSize);
                   if (!isNaN(cs) && cs > 0) el.dataset.cadOrigFs = String(cs);
                 }
-                if (el.dataset.cadOrigFs) {
-                  el.style.fontSize = (parseFloat(el.dataset.cadOrigFs) * uiScale).toFixed(1) + 'px';
-                }
+                if (el.dataset.cadOrigFs) el.style.fontSize = (parseFloat(el.dataset.cadOrigFs) * uiScale).toFixed(1) + 'px';
               }
             }
 
             function findMainCanvas() {
-              var list = document.querySelectorAll('canvas');
-              var best = null;
-              var bestArea = 0;
+              var list = document.querySelectorAll('canvas'), best = null, bestArea = 0;
               for (var i = 0; i < list.length; i++) {
-                var c = list[i];
-                var st = window.getComputedStyle(c);
+                var c = list[i], st = window.getComputedStyle(c);
                 if (st.display === 'none' || st.visibility === 'hidden' || parseFloat(st.opacity) === 0) continue;
-                var r = c.getBoundingClientRect();
-                var area = r.width * r.height;
-                if (area > bestArea && r.width > 40 && r.height > 40) {
-                  bestArea = area;
-                  best = c;
-                }
+                var r = c.getBoundingClientRect(), area = r.width * r.height;
+                if (area > bestArea && r.width > 40 && r.height > 40) { bestArea = area; best = c; }
               }
               return best;
             }
@@ -499,10 +462,7 @@ jobs:
             function exportHighResPng(btn) {
               if (isExporting) return;
               var canvas = findMainCanvas();
-              if (!canvas) {
-                showMiniToast('저장할 도면 화면이 없습니다.');
-                return;
-              }
+              if (!canvas) { showMiniToast('저장할 도면 화면이 없습니다.'); return; }
               isExporting = true;
               window.__cadIsExporting = true;
               window.__cadCullMin = 0.001;
@@ -511,11 +471,9 @@ jobs:
               btn.disabled = true;
 
               var rect = canvas.getBoundingClientRect();
-              var cssW = Math.max(1, Math.round(rect.width));
-              var cssH = Math.max(1, Math.round(rect.height));
-              var targetLong = 3840;
+              var cssW = Math.max(1, Math.round(rect.width)), cssH = Math.max(1, Math.round(rect.height));
               var origDpr = window.devicePixelRatio || 1;
-              var targetDpr = Math.min(8, Math.max(origDpr, targetLong / Math.max(cssW, cssH)));
+              var targetDpr = Math.min(8, Math.max(origDpr, 3840 / Math.max(cssW, cssH)));
               var dprDesc = Object.getOwnPropertyDescriptor(window, 'devicePixelRatio');
 
               function restoreDpr() {
@@ -523,21 +481,15 @@ jobs:
                 window.__cadCullMin = 0.02;
                 try { delete window.__cadExportDpr; } catch (e) { window.__cadExportDpr = undefined; }
                 try {
-                  if (dprDesc) {
-                    Object.defineProperty(window, 'devicePixelRatio', dprDesc);
-                  } else {
-                    Object.defineProperty(window, 'devicePixelRatio', { configurable: true, get: function() { return origDpr; } });
-                  }
+                  if (dprDesc) Object.defineProperty(window, 'devicePixelRatio', dprDesc);
+                  else Object.defineProperty(window, 'devicePixelRatio', { configurable: true, get: function() { return origDpr; } });
                 } catch (e) {}
                 redrawCanvas();
               }
 
               try {
                 window.__cadExportDpr = targetDpr;
-                Object.defineProperty(window, 'devicePixelRatio', {
-                  configurable: true,
-                  get: function() { return targetDpr; }
-                });
+                Object.defineProperty(window, 'devicePixelRatio', { configurable: true, get: function() { return targetDpr; } });
                 redrawCanvas();
               } catch (e) {}
 
@@ -554,28 +506,18 @@ jobs:
                     var dataUrl = out.toDataURL('image/png');
                     var fname = makeTimestampName();
                     var b64 = dataUrl.indexOf(',') !== -1 ? dataUrl.split(',')[1] : dataUrl;
-
                     restoreDpr();
-
                     if (window.CadNativeBridge && typeof window.CadNativeBridge.beginPngSave === 'function') {
                       window.CadNativeBridge.beginPngSave();
-                      var step = 262144;
-                      for (var pos = 0; pos < b64.length; pos += step) {
-                        window.CadNativeBridge.appendPngChunk(b64.slice(pos, pos + step));
+                      for (var pos = 0; pos < b64.length; pos += 262144) {
+                        window.CadNativeBridge.appendPngChunk(b64.slice(pos, pos + 262144));
                       }
                       var res = window.CadNativeBridge.finishPngSave(fname);
-                      if (String(res).indexOf('OK:') === 0) {
-                        showMiniToast('저장 완료 (' + out.width + '×' + out.height + ')');
-                      } else {
-                        showMiniToast('저장 실패: ' + res);
-                      }
+                      showMiniToast(String(res).indexOf('OK:') === 0 ? ('저장 완료 (' + out.width + '×' + out.height + ')') : ('저장 실패: ' + res));
                     } else {
                       var a = document.createElement('a');
-                      a.href = dataUrl;
-                      a.download = fname;
-                      document.body.appendChild(a);
-                      a.click();
-                      a.remove();
+                      a.href = dataUrl; a.download = fname;
+                      document.body.appendChild(a); a.click(); a.remove();
                       showMiniToast('PNG 다운로드 (' + out.width + '×' + out.height + ')');
                     }
                   } catch (err) {
@@ -597,21 +539,13 @@ jobs:
               wrap.style.cssText = 'position:fixed;right:10px;top:50%;transform:translateY(-50%);z-index:99999;display:flex;flex-direction:column;align-items:flex-end;gap:8px;font-family:sans-serif;user-select:none;';
 
               var btnCss = 'width:42px;height:42px;border-radius:21px;border:1px solid rgba(255,255,255,0.34);background:rgba(20,24,33,0.86);color:#fff;font-size:15px;font-weight:700;box-shadow:0 3px 10px rgba(0,0,0,0.42);cursor:pointer;display:flex;align-items:center;justify-content:center;padding:0;';
-
               var toggle = document.createElement('button');
-              toggle.type = 'button';
-              toggle.textContent = '가';
-              toggle.style.cssText = btnCss;
+              toggle.type = 'button'; toggle.textContent = '가'; toggle.style.cssText = btnCss;
 
               var snapBtn = document.createElement('button');
-              snapBtn.type = 'button';
-              snapBtn.textContent = '📷';
-              snapBtn.title = '현재 화면 고화질 PNG 저장';
+              snapBtn.type = 'button'; snapBtn.textContent = '📷'; snapBtn.title = '현재 화면 고화질 PNG 저장';
               snapBtn.style.cssText = btnCss + 'font-size:17px;';
-              snapBtn.onclick = function() {
-                panel.style.display = 'none';
-                exportHighResPng(snapBtn);
-              };
+              snapBtn.onclick = function() { panel.style.display = 'none'; exportHighResPng(snapBtn); };
 
               var panel = document.createElement('div');
               panel.style.cssText = 'display:none;background:rgba(20,24,33,0.95);color:#fff;border:1px solid rgba(255,255,255,0.24);border-radius:12px;padding:10px;min-width:198px;box-shadow:0 6px 20px rgba(0,0,0,0.5);font-size:13px;';
@@ -620,126 +554,72 @@ jobs:
                 var row = document.createElement('div');
                 row.style.cssText = 'display:flex;align-items:center;justify-content:space-between;gap:6px;margin-bottom:8px;';
                 var lbl = document.createElement('span');
-                lbl.textContent = labelText;
-                lbl.style.cssText = 'font-size:12px;color:#e2e8f0;white-space:nowrap;';
+                lbl.textContent = labelText; lbl.style.cssText = 'font-size:12px;color:#e2e8f0;white-space:nowrap;';
                 var grp = document.createElement('div');
                 grp.style.cssText = 'display:flex;align-items:center;gap:4px;';
                 var bStyle = 'width:28px;height:28px;border-radius:6px;border:1px solid rgba(255,255,255,0.28);background:#334155;color:#fff;font-size:16px;font-weight:700;line-height:1;cursor:pointer;';
-                var minus = document.createElement('button');
-                minus.type = 'button';
-                minus.textContent = '-';
-                minus.style.cssText = bStyle;
-                var valEl = document.createElement('span');
-                valEl.style.cssText = 'min-width:44px;text-align:center;font-size:12px;font-weight:700;color:#38bdf8;';
-                var plus = document.createElement('button');
-                plus.type = 'button';
-                plus.textContent = '+';
-                plus.style.cssText = bStyle;
+                var minus = document.createElement('button'); minus.type = 'button'; minus.textContent = '-'; minus.style.cssText = bStyle;
+                var valEl = document.createElement('span'); valEl.style.cssText = 'min-width:44px;text-align:center;font-size:12px;font-weight:700;color:#38bdf8;';
+                var plus = document.createElement('button'); plus.type = 'button'; plus.textContent = '+'; plus.style.cssText = bStyle;
                 function sync() { valEl.textContent = Math.round(getVal() * 100) + '%'; }
                 minus.onclick = function() { onDelta(-stepVal); sync(); };
                 plus.onclick = function() { onDelta(stepVal); sync(); };
                 sync();
-                grp.appendChild(minus);
-                grp.appendChild(valEl);
-                grp.appendChild(plus);
-                row.appendChild(lbl);
-                row.appendChild(grp);
+                grp.appendChild(minus); grp.appendChild(valEl); grp.appendChild(plus);
+                row.appendChild(lbl); row.appendChild(grp);
                 return { row: row, sync: sync };
               }
 
               var rDim = makeRow('치수 글자', function() { return dimScale; }, 0.1, function(d) {
                 dimScale = Math.round(Math.min(4.0, Math.max(0.5, dimScale + d)) * 10) / 10;
-                window.__cadDimScale = dimScale;
-                localStorage.setItem('cad_dim_scale', String(dimScale));
-                redrawCanvas();
+                window.__cadDimScale = dimScale; localStorage.setItem('cad_dim_scale', String(dimScale)); redrawCanvas();
               });
-
               var rNote = makeRow('도면 글자', function() { return noteScale; }, 0.1, function(d) {
                 noteScale = Math.round(Math.min(3.0, Math.max(0.5, noteScale + d)) * 10) / 10;
-                window.__cadNoteScale = noteScale;
-                localStorage.setItem('cad_note_scale', String(noteScale));
-                redrawCanvas();
+                window.__cadNoteScale = noteScale; localStorage.setItem('cad_note_scale', String(noteScale)); redrawCanvas();
               });
-
               var rDimLine = makeRow('치수선 굵기', function() { return dimLineScale; }, 0.05, function(d) {
                 dimLineScale = Math.round(Math.min(1.2, Math.max(0.15, dimLineScale + d)) * 100) / 100;
-                window.__cadDimLineScale = dimLineScale;
-                localStorage.setItem('cad_dim_line_scale', String(dimLineScale));
-                redrawCanvas();
+                window.__cadDimLineScale = dimLineScale; localStorage.setItem('cad_dim_line_scale', String(dimLineScale)); redrawCanvas();
               });
-
               var rMainLine = makeRow('도면선 굵기', function() { return mainLineScale; }, 0.1, function(d) {
                 mainLineScale = Math.round(Math.min(2.2, Math.max(0.6, mainLineScale + d)) * 10) / 10;
-                window.__cadMainLineScale = mainLineScale;
-                localStorage.setItem('cad_main_line_scale', String(mainLineScale));
-                redrawCanvas();
+                window.__cadMainLineScale = mainLineScale; localStorage.setItem('cad_main_line_scale', String(mainLineScale)); redrawCanvas();
               });
-
               var rUi = makeRow('메뉴 글자', function() { return uiScale; }, 0.1, function(d) {
                 uiScale = Math.round(Math.min(1.6, Math.max(0.7, uiScale + d)) * 10) / 10;
-                localStorage.setItem('cad_ui_scale', String(uiScale));
-                applyUiScale();
+                localStorage.setItem('cad_ui_scale', String(uiScale)); applyUiScale();
               });
 
               var reset = document.createElement('button');
-              reset.type = 'button';
-              reset.textContent = '기본값 복원';
+              reset.type = 'button'; reset.textContent = '기본값 복원';
               reset.style.cssText = 'width:100%;height:28px;border-radius:6px;border:1px solid rgba(255,255,255,0.22);background:#1e293b;color:#cbd5e1;font-size:12px;cursor:pointer;';
               reset.onclick = function() {
-                dimScale = 1;
-                noteScale = 1;
-                dimLineScale = 0.40;
-                mainLineScale = 1.20;
-                uiScale = 1;
-                window.__cadDimScale = 1;
-                window.__cadNoteScale = 1;
-                window.__cadDimLineScale = 0.40;
-                window.__cadMainLineScale = 1.20;
-                localStorage.setItem('cad_dim_scale', '1');
-                localStorage.setItem('cad_note_scale', '1');
-                localStorage.setItem('cad_dim_line_scale', '0.40');
-                localStorage.setItem('cad_main_line_scale', '1.20');
+                dimScale = 1; noteScale = 1; dimLineScale = 0.40; mainLineScale = 1.20; uiScale = 1;
+                window.__cadDimScale = 1; window.__cadNoteScale = 1; window.__cadDimLineScale = 0.40; window.__cadMainLineScale = 1.20;
+                localStorage.setItem('cad_dim_scale', '1'); localStorage.setItem('cad_note_scale', '1');
+                localStorage.setItem('cad_dim_line_scale', '0.40'); localStorage.setItem('cad_main_line_scale', '1.20');
                 localStorage.setItem('cad_ui_scale', '1');
-                rDim.sync();
-                rNote.sync();
-                rDimLine.sync();
-                rMainLine.sync();
-                rUi.sync();
-                applyUiScale();
-                redrawCanvas();
+                rDim.sync(); rNote.sync(); rDimLine.sync(); rMainLine.sync(); rUi.sync();
+                applyUiScale(); redrawCanvas();
               };
 
-              panel.appendChild(rDim.row);
-              panel.appendChild(rNote.row);
-              panel.appendChild(rDimLine.row);
-              panel.appendChild(rMainLine.row);
-              panel.appendChild(rUi.row);
-              panel.appendChild(reset);
-
-              toggle.onclick = function() {
-                panel.style.display = (panel.style.display === 'none') ? 'block' : 'none';
-              };
+              panel.appendChild(rDim.row); panel.appendChild(rNote.row);
+              panel.appendChild(rDimLine.row); panel.appendChild(rMainLine.row);
+              panel.appendChild(rUi.row); panel.appendChild(reset);
+              toggle.onclick = function() { panel.style.display = (panel.style.display === 'none') ? 'block' : 'none'; };
 
               ['touchstart', 'touchmove', 'pointerdown', 'mousedown'].forEach(function(ev) {
                 wrap.addEventListener(ev, function(e) { e.stopPropagation(); }, { passive: true });
               });
 
-              wrap.appendChild(toggle);
-              wrap.appendChild(panel);
-              wrap.appendChild(snapBtn);
+              wrap.appendChild(toggle); wrap.appendChild(panel); wrap.appendChild(snapBtn);
               document.body.appendChild(wrap);
-
-              if (uiScale !== 1) {
-                applyUiScale();
-                setTimeout(applyUiScale, 600);
-              }
+              if (uiScale !== 1) { applyUiScale(); setTimeout(applyUiScale, 600); }
             }
 
-            if (document.readyState === 'loading') {
-              document.addEventListener('DOMContentLoaded', mountControl);
-            } else {
-              mountControl();
-            }
+            if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', mountControl);
+            else mountControl();
           })();
           </script>"""
 
@@ -751,32 +631,18 @@ jobs:
               r'(font|fs\b|txt|text|px|pix|screen|zoom|scale|dim|arrow|tick|char|label|span|seg|dist|rad|size|\bh\s*\*|\*\s*h\b|\br\s*\*|\*\s*r\b)',
               re.IGNORECASE
           )
-          ALLOW_SHOW = re.compile(
-              r'(font|fs\b|txt|text|screenh|pxh|charh|label)',
-              re.IGNORECASE
-          )
-
-          cull_pat = re.compile(
-              r'(if\s*\()([^;\n{}]{1,90}?)(\s*<=?\s*)(\d+(?:\.\d+)?)(\s*\)\s*(?:\{\s*)?(?:continue|return)\b)'
-          )
-          show_pat = re.compile(
-              r'(if\s*\()([^;\n{}]{1,90}?)(\s*>=?\s*)(\d+(?:\.\d+)?)(\s*\)\s*\{)'
-          )
-          ent_switch_pat = re.compile(
-              r'([;\n\{][ \t]*)(switch\s*\(\s*([A-Za-z_$][\w$]*)\.type\s*\))'
-          )
-          ent_if_pat = re.compile(
-              r'([;\n\{][ \t]*)(if\s*\(\s*([A-Za-z_$][\w$]*)\.type\s*===?\s*[\'"]LINE[\'"])'
-          )
+          ALLOW_SHOW = re.compile(r'(font|fs\b|txt|text|screenh|pxh|charh|label)', re.IGNORECASE)
+          cull_pat = re.compile(r'(if\s*\()([^;\n{}]{1,90}?)(\s*<=?\s*)(\d+(?:\.\d+)?)(\s*\)\s*(?:\{\s*)?(?:continue|return)\b)')
+          show_pat = re.compile(r'(if\s*\()([^;\n{}]{1,90}?)(\s*>=?\s*)(\d+(?:\.\d+)?)(\s*\)\s*\{)')
+          ent_switch_pat = re.compile(r'([;\n\{][ \t]*)(switch\s*\(\s*([A-Za-z_$][\w$]*)\.type\s*\))')
+          ent_if_pat = re.compile(r'([;\n\{][ \t]*)(if\s*\(\s*([A-Za-z_$][\w$]*)\.type\s*===?\s*[\'"]LINE[\'"])')
 
           def check_js_syntax(code, is_module):
-              suffix = ".mjs" if is_module else ".js"
-              with tempfile.NamedTemporaryFile("w", suffix=suffix, encoding="utf-8", delete=False) as tf:
+              with tempfile.NamedTemporaryFile("w", suffix=".mjs" if is_module else ".js", encoding="utf-8", delete=False) as tf:
                   tf.write(code)
                   tmp_path = tf.name
               try:
-                  res = subprocess.run(["node", "--check", tmp_path], capture_output=True, text=True)
-                  return res.returncode == 0
+                  return subprocess.run(["node", "--check", tmp_path], capture_output=True, text=True).returncode == 0
               finally:
                   os.unlink(tmp_path)
 
@@ -789,20 +655,14 @@ jobs:
 
               def repl_cull(m):
                   lhs, val = m.group(2), float(m.group(4))
-                  if lhs.count('(') != lhs.count(')'):
-                      return m.group(0)
-                  if 0.25 <= val <= 15.0 and ALLOW_CULL.search(lhs) and not FORBIDDEN_CULL.search(lhs):
-                      print(f"  [cull-relaxed] {m.group(0).strip()}")
-                      return f"{m.group(1)}{lhs}{m.group(3)}(window.__cadCullMin ?? 0.02){m.group(5)}"
+                  if lhs.count('(') == lhs.count(')') and 0.25 <= val <= 15.0 and ALLOW_CULL.search(lhs) and not FORBIDDEN_CULL.search(lhs):
+                      return f"{m.group(1)}{lhs}{m.group(3)}(window.__cadCullMin || 0.02){m.group(5)}"
                   return m.group(0)
 
               def repl_show(m):
                   lhs, val = m.group(2), float(m.group(4))
-                  if lhs.count('(') != lhs.count(')'):
-                      return m.group(0)
-                  if 1.0 <= val <= 12.0 and ALLOW_SHOW.search(lhs) and not FORBIDDEN_CULL.search(lhs):
-                      print(f"  [show-relaxed] {m.group(0).strip()}")
-                      return f"{m.group(1)}{lhs}{m.group(3)}(window.__cadCullMin ?? 0.02){m.group(5)}"
+                  if lhs.count('(') == lhs.count(')') and 1.0 <= val <= 12.0 and ALLOW_SHOW.search(lhs) and not FORBIDDEN_CULL.search(lhs):
+                      return f"{m.group(1)}{lhs}{m.group(3)}(window.__cadCullMin || 0.02){m.group(5)}"
                   return m.group(0)
 
               new_body = cull_pat.sub(repl_cull, new_body)
@@ -814,18 +674,12 @@ jobs:
                   r'(window.__cadExportDpr || \g<0>)',
                   new_body
               )
-
-              if new_body != body:
-                  if check_js_syntax(new_body, is_mod):
-                      return open_tag + new_body + close_tag
-                  else:
-                      print("  [warn] syntax check failed on inline script patch, keeping original script body")
+              if new_body != body and check_js_syntax(new_body, is_mod):
+                  return open_tag + new_body + close_tag
               return match.group(0)
 
           script_tag_pat = re.compile(r'(<script\b[^>]*>)([\s\S]*?)(</script>)', re.IGNORECASE)
-
           for html in glob.glob(os.path.join(os.environ["PROJ_DIR"], "app/src/main/assets/**/*.html"), recursive=True):
-              print(f"Patching {html}")
               txt = open(html, encoding="utf-8").read()
               txt = script_tag_pat.sub(patch_inline_script, txt)
               inject = ""
@@ -834,10 +688,7 @@ jobs:
               if "cad-enhance-script" not in txt:
                   inject += enhance_shim + "\n"
               if inject:
-                  if "<head>" in txt:
-                      txt = txt.replace("<head>", "<head>\n" + inject, 1)
-                  else:
-                      txt = inject + txt
+                  txt = txt.replace("<head>", "<head>\n" + inject, 1) if "<head>" in txt else (inject + txt)
                   open(html, "w", encoding="utf-8").write(txt)
           PYEOF
 
