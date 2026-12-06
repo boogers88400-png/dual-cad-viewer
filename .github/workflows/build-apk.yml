@@ -10,7 +10,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: Locate Project Root
+      - name: Locate Project Root and Patch Safe Area
         run: |
           if [ -f "app/build.gradle.kts" ]; then
             PROJ_DIR="$GITHUB_WORKSPACE"
@@ -24,10 +24,49 @@ jobs:
           export PROJ_DIR
           echo "Using PROJ_DIR=$PROJ_DIR"
           echo "PROJ_DIR=$PROJ_DIR" >> "$GITHUB_ENV"
-          python3 -c 'import glob, os
-          for p in glob.glob(os.path.join(os.environ["PROJ_DIR"], "app/src/main/java/**/MainActivity.kt"), recursive=True):
-              s = open(p, encoding="utf-8").read().replace("CAD 파일만 열 수 있습니다.\n(2D:", "CAD 파일만 열 수 있습니다.\\n(2D:")
-              open(p, "w", encoding="utf-8").write(s)'
+
+          python3 << 'PYEOF'
+          import glob, os, re
+
+          proj_dir = os.environ["PROJ_DIR"]
+          inset_code = """
+                  findViewById<android.view.View>(android.R.id.content)?.let { rootContent ->
+                      rootContent.setBackgroundColor(android.graphics.Color.BLACK)
+                      rootContent.setOnApplyWindowInsetsListener { v, insets ->
+                          if (android.os.Build.VERSION.SDK_INT >= 30) {
+                              val bars = insets.getInsets(
+                                  android.view.WindowInsets.Type.systemBars() or
+                                  android.view.WindowInsets.Type.displayCutout()
+                              )
+                              v.setPadding(bars.left, bars.top, bars.right, bars.bottom)
+                              android.view.WindowInsets.CONSUMED
+                          } else {
+                              v.setPadding(
+                                  insets.systemWindowInsetLeft,
+                                  insets.systemWindowInsetTop,
+                                  insets.systemWindowInsetRight,
+                                  insets.systemWindowInsetBottom
+                              )
+                              insets.consumeSystemWindowInsets()
+                          }
+                      }
+                      rootContent.requestApplyInsets()
+                  }
+          """
+
+          for p in glob.glob(os.path.join(proj_dir, "app/src/main/java/**/MainActivity.kt"), recursive=True):
+              s = open(p, encoding="utf-8").read()
+              s = s.replace("CAD 파일만 열 수 있습니다.\n(2D:", "CAD 파일만 열 수 있습니다.\\n(2D:")
+              if "setOnApplyWindowInsetsListener" not in s:
+                  m = re.search(r"^[ \t]*setContentView\([^\n]*\)[ \t]*$", s, re.MULTILINE)
+                  if m:
+                      s = s[:m.end()] + "\n" + inset_code + s[m.end():]
+                  else:
+                      m2 = re.search(r"^[ \t]*super\.onCreate\([^\n]*\)[ \t]*$", s, re.MULTILINE)
+                      if m2:
+                          s = s[:m2.end()] + "\n" + inset_code + s[m2.end():]
+              open(p, "w", encoding="utf-8").write(s)
+          PYEOF
 
       - uses: actions/setup-node@v4
         with:
@@ -51,7 +90,10 @@ jobs:
           cp node_modules/three/build/three.min.js "$ASSETS_LIBS/three/build/"
           cp node_modules/three/examples/js/controls/OrbitControls.js "$ASSETS_LIBS/three/examples/js/controls/"
           cp node_modules/three/examples/js/loaders/STLLoader.js node_modules/three/examples/js/loaders/OBJLoader.js node_modules/three/examples/js/loaders/PLYLoader.js node_modules/three/examples/js/loaders/GLTFLoader.js "$ASSETS_LIBS/three/examples/js/loaders/"
-          python3 -c 'import glob, os
+
+          python3 << 'PYEOF'
+          import glob, os
+
           shim = """<script>
           (function() {
             var origFetch = window.fetch;
@@ -79,6 +121,7 @@ jobs:
             };
           })();
           </script>"""
+
           for html in glob.glob(os.path.join(os.environ["PROJ_DIR"], "app/src/main/assets/**/*.html"), recursive=True):
               txt = open(html, encoding="utf-8").read()
               if "appassets.androidplatform.net/assets/" not in txt:
@@ -86,7 +129,8 @@ jobs:
                       txt = txt.replace("<head>", "<head>\n" + shim, 1)
                   else:
                       txt = shim + "\n" + txt
-                  open(html, "w", encoding="utf-8").write(txt)'
+                  open(html, "w", encoding="utf-8").write(txt)
+          PYEOF
 
       - uses: actions/setup-java@v4
         with:
